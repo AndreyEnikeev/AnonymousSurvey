@@ -71,7 +71,7 @@
                             <button type="button" class="btn btn-sm btn-outline-danger btn-remove">Удалить</button>
                         </div>
                         <div class="row">
-                            <div class="col-md-9 mb-2">
+                            <div class="col-md-9 mb-2 q-text-container">
                                 <input type="text" name="Questions[@i].Text" value="@Model.Questions[i].Text" class="form-control q-text" placeholder="Текст вопроса" required />
                             </div>
                             <div class="col-md-3 mb-2">
@@ -91,29 +91,136 @@
             <button type="submit" class="btn btn-primary">Сохранить</button>
         </div>
     </form>
+
     @section Scripts {
         <script>
             document.addEventListener('DOMContentLoaded', function() {
                 const container = document.getElementById('questions-container');
                 const btnAdd = document.getElementById('btnAddQuestion');
+                const teacherSelect = document.getElementById('selectTeacher');
+                const disciplineSelect = document.getElementById('selectDiscipline');
 
-                // Функция пересчета индексов (чтобы ASP.NET Core правильно собрал List)
+                // Связи преподавателей и дисциплин (camelCase для JS)
+                const teacherDisciplinesMap = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Dictionaries.TeacherDisciplines ?? new(), new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase }));
+                const allDisciplines = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Dictionaries.Disciplines, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase }));
+                // Список ФИО преподавателей для BEST-анкеты
+                const teacherNames = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Dictionaries.TeacherNames ?? new()));
+                const currentDisciplineId = '@Model.DisciplineId';
+
+                // ID дисциплины "Лучший" (код BEST). Если её нет — режим выключен.
+                const bestDiscipline = allDisciplines.find(d => d.name === 'Лучший');
+                const bestDisciplineId = bestDiscipline ? bestDiscipline.id.toLowerCase() : '';
+
+                // =========================================================
+                // Пересчёт индексов (для корректной привязки к List<QuestionInputDto>)
+                // =========================================================
                 function reindex() {
                     const items = container.querySelectorAll('.question-item');
                     items.forEach((item, index) => {
-                        // Обновляем порядковый номер
                         item.querySelector('.q-number').textContent = index + 1;
-
-                        // Обновляем атрибуты name для привязки к модели
-                        item.querySelector('.q-text').name = `Questions[${index}].Text`;
                         item.querySelector('.q-type').name = `Questions[${index}].TypeId`;
                         item.querySelector('.q-id').name = `Questions[${index}].Id`;
+                        const textEl = item.querySelector('.q-text');
+                        if (textEl) textEl.name = `Questions[${index}].Text`;
                     });
                 }
 
-                // Добавление вопроса
+                // =========================================================
+                // Переключение режима ввода вопроса (input <-> select)
+                // Если выбрана дисциплина "Лучший" — select с ФИО, иначе input.
+                // =========================================================
+                function applyQuestionMode() {
+                    const isBest = disciplineSelect.value.toLowerCase() === bestDisciplineId && bestDisciplineId !== '';
+
+                    container.querySelectorAll('.question-item').forEach(item => {
+                        const existing = item.querySelector('.q-text');
+                        if (!existing) return;
+
+                        const currentValue = existing.value;
+                        const isCurrentlySelect = existing.tagName === 'SELECT';
+
+                        if (isBest && !isCurrentlySelect) {
+                            // INPUT -> SELECT
+                            const select = document.createElement('select');
+                            select.className = 'form-select q-text';
+                            select.required = true;
+                            select.innerHTML = '<option value="">-- Выберите преподавателя --</option>';
+                            teacherNames.forEach(name => {
+                                const opt = document.createElement('option');
+                                opt.value = name;
+                                opt.textContent = name;
+                                if (name === currentValue) opt.selected = true;
+                                select.appendChild(opt);
+                            });
+                            existing.replaceWith(select);
+                        } else if (!isBest && isCurrentlySelect) {
+                            // SELECT -> INPUT
+                            const input = document.createElement('input');
+                            input.type = 'text';
+                            input.className = 'form-control q-text';
+                            input.placeholder = 'Текст вопроса';
+                            input.required = true;
+                            input.value = currentValue;
+                            existing.replaceWith(input);
+                        }
+                    });
+
+                    reindex();
+                }
+
+                // =========================================================
+                // Фильтрация дисциплин по преподавателю
+                // =========================================================
+                function updateDisciplines() {
+                    const selectedTeacherId = teacherSelect.value;
+                    disciplineSelect.innerHTML = '';
+
+                    if (!selectedTeacherId) {
+                        disciplineSelect.add(new Option('-- Сначала выберите преподавателя --', ''));
+                        disciplineSelect.disabled = true;
+                        return;
+                    }
+
+                    const mapping = teacherDisciplinesMap.find(m => m.teacherId.toLowerCase() === selectedTeacherId.toLowerCase());
+
+                    if (!mapping || !mapping.disciplineIds || mapping.disciplineIds.length === 0) {
+                        disciplineSelect.add(new Option('-- У этого преподавателя нет дисциплин --', ''));
+                        disciplineSelect.disabled = true;
+                        return;
+                    }
+
+                    disciplineSelect.disabled = false;
+                    disciplineSelect.add(new Option('-- Выберите дисциплину --', ''));
+
+                    allDisciplines.forEach(d => {
+                        if (mapping.disciplineIds.includes(d.id.toLowerCase())) {
+                            disciplineSelect.add(new Option(d.name, d.id));
+                        }
+                    });
+
+                    if (currentDisciplineId && currentDisciplineId !== '00000000-0000-0000-0000-000000000000') {
+                        disciplineSelect.value = currentDisciplineId;
+                    }
+                }
+
+                // =========================================================
+                // Добавление нового вопроса
+                // =========================================================
                 btnAdd.addEventListener('click', function() {
                     const index = container.querySelectorAll('.question-item').length;
+                    const isBest = disciplineSelect.value.toLowerCase() === bestDisciplineId && bestDisciplineId !== '';
+
+                    let textHtml;
+                    if (isBest) {
+                        let options = '<option value="">-- Выберите преподавателя --</option>';
+                        teacherNames.forEach(name => {
+                            options += `<option value="${name}">${name}</option>`;
+                        });
+                        textHtml = `<select name="Questions[${index}].Text" class="form-select q-text" required>${options}</select>`;
+                    } else {
+                        textHtml = `<input type="text" name="Questions[${index}].Text" class="form-control q-text" placeholder="Текст вопроса" required />`;
+                    }
+
                     const html = `
                         <div class="question-item border rounded p-3 mb-3 bg-white">
                             <input type="hidden" name="Questions[${index}].Id" value="0" class="q-id" />
@@ -122,8 +229,8 @@
                                 <button type="button" class="btn btn-sm btn-outline-danger btn-remove">Удалить</button>
                             </div>
                             <div class="row">
-                                <div class="col-md-9 mb-2">
-                                    <input type="text" name="Questions[${index}].Text" class="form-control q-text" placeholder="Текст вопроса" required />
+                                <div class="col-md-9 mb-2 q-text-container">
+                                    ${textHtml}
                                 </div>
                                 <div class="col-md-3 mb-2">
                                     <select name="Questions[${index}].TypeId" class="form-select q-type">
@@ -137,7 +244,9 @@
                     reindex();
                 });
 
-                // Удаление вопроса (делегирование событий)
+                // =========================================================
+                // Удаление вопроса
+                // =========================================================
                 container.addEventListener('click', function(e) {
                     if (e.target.classList.contains('btn-remove')) {
                         if (container.querySelectorAll('.question-item').length > 1) {
@@ -150,62 +259,17 @@
                 });
 
                 // =========================================================
-                // --- НОВАЯ Логика фильтрации дисциплин по преподавателю ---
+                // Слушатели событий
                 // =========================================================
-                const teacherSelect = document.getElementById('selectTeacher');
-                const disciplineSelect = document.getElementById('selectDiscipline');
-                                // Получаем связи из C# (DTO) с принудительным camelCase для JS
-                const teacherDisciplinesMap = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Dictionaries.TeacherDisciplines ?? new(), new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase }));
-                // Все доступные дисциплины в системе
-                const allDisciplines = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Dictionaries.Disciplines, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase }));
-                // Текущая выбранная дисциплина (нужно для режима редактирования)
-                const currentDisciplineId = '@Model.DisciplineId';
+                teacherSelect.addEventListener('change', function() {
+                    updateDisciplines();
+                    applyQuestionMode();
+                });
+                disciplineSelect.addEventListener('change', applyQuestionMode);
 
-                function updateDisciplines() {
-                    const selectedTeacherId = teacherSelect.value;
-
-                    // Очищаем текущий список дисциплин
-                    disciplineSelect.innerHTML = '';
-
-                    if (!selectedTeacherId) {
-                        // Если препод не выбран, блокируем поле и показываем заглушку
-                        disciplineSelect.add(new Option('-- Сначала выберите преподавателя --', ''));
-                        disciplineSelect.disabled = true;
-                        return;
-                    }
-
-                    // Ищем, какие дисциплины ведет выбранный препод
-                    const mapping = teacherDisciplinesMap.find(m => m.teacherId.toLowerCase() === selectedTeacherId.toLowerCase());
-
-                    if (!mapping || !mapping.disciplineIds || mapping.disciplineIds.length === 0) {
-                        // Если у препода нет дисциплин
-                        disciplineSelect.add(new Option('-- У этого преподавателя нет дисциплин --', ''));
-                        disciplineSelect.disabled = true;
-                        return;
-                    }
-
-                    // Если дисциплины есть — разблокируем поле и добавляем пустую строку для выбора
-                    disciplineSelect.disabled = false;
-                    disciplineSelect.add(new Option('-- Выберите дисциплину --', ''));
-
-                    // Оставляем только те дисциплины, чей ID есть в списке препода
-                    allDisciplines.forEach(d => {
-                        if (mapping.disciplineIds.includes(d.id.toLowerCase())) {
-                            disciplineSelect.add(new Option(d.name, d.id));
-                        }
-                    });
-
-                    // Если мы находимся в режиме редактирования, восстанавливаем выбранную ранее дисциплину
-                    if (currentDisciplineId && currentDisciplineId !== '00000000-0000-0000-0000-000000000000') {
-                        disciplineSelect.value = currentDisciplineId;
-                    }
-                }
-
-                // Вешаем обработчик на изменение преподавателя
-                teacherSelect.addEventListener('change', updateDisciplines);
-
-                // Запускаем при загрузке страницы (на случай, если мы в режиме редактирования)
+                // Инициализация при загрузке
                 updateDisciplines();
+                applyQuestionMode();
             });
         </script>
     }

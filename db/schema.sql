@@ -341,3 +341,17 @@ CREATE INDEX ix_one_time_tokens_active ON one_time_tokens (expires_at) WHERE use
 
 -- GIN индекс для быстрого поиска внутри JSONB (если пригодится)
 CREATE INDEX ix_llm_classifications_topics ON llm_classifications USING gin (topics);
+
+-- ============================================================================
+-- 6. МОДИФИКАЦИЯ ДЛЯ ОТЧЕТА (Добавление связи "Кто проголосовал")
+-- ============================================================================
+ALTER TABLE ballots ADD COLUMN student_id uuid NULL;
+ALTER TABLE ballots ADD CONSTRAINT fk_ballots_student FOREIGN KEY (student_id) REFERENCES users(id);
+
+-- ============================================================================
+-- 7. ШИФРОВАНИЕ ОТВЕТОВ
+-- ============================================================================
+ALTER TABLE answers ADD COLUMN encrypted_payload BYTEA NULL;
+ALTER TABLE answers DROP CONSTRAINT ck_answers_not_empty;
+ALTER TABLE answers ADD CONSTRAINT ck_answers_not_empty 
+    CHECK (value_int IS NOT NULL OR value_text IS NOT NULL OR encrypted_payload IS NOT NULL);

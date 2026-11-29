@@ -109,7 +109,6 @@ namespace Surveys.Models.Dtos
         /// <summary>Название для отображения в выпадающем списке.</summary>
         public string Name { get; init; } = string.Empty;
     }
-
     /// <summary>
     /// DTO для получения справочников при создании анкеты.
     /// </summary>
@@ -126,6 +125,12 @@ namespace Surveys.Models.Dtos
 
         /// <summary>Связи преподавателей и дисциплин (кто что ведет).</summary>
         public List<TeacherDisciplineMapDto> TeacherDisciplines { get; init; } = new();
+
+        /// <summary>
+        /// Список ФИО преподавателей для выпадающего списка вопросов в BEST-анкете.
+        /// Не содержит «пустого» преподавателя-заглушку.
+        /// </summary>
+        public List<string> TeacherNames { get; init; } = new();
     }
 
     /// <summary>
