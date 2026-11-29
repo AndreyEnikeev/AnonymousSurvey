@@ -175,6 +175,7 @@ services:
       - RabbitMq__Host=rabbitmq
       - RabbitMq__Username=${RABBITMQ_USER}
       - RabbitMq__Password=${RABBITMQ_PASSWORD}
+      - AnswersEncryption__MasterKey=${ANSWERS_ENCRYPTION_MASTER_KEY}
     depends_on:
       postgres:
         condition: service_healthy

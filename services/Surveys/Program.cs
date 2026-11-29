@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using StackExchange.Redis;
 using Surveys.DataDb;
+using Surveys.Services;
 using System.Security.Claims;
 using System.Text;
 
@@ -59,6 +60,8 @@ namespace Surveys
             // 4. Подключение к Redis (нужен для Idempotency-Key в O-05)
             var redisConnectionString = builder.Configuration.GetConnectionString("Redis")
                 ?? throw new InvalidOperationException("ConnectionStrings:Redis не настроен (User Secrets или Environment)");
+
+            builder.Services.AddSingleton<AnswerEncryptionService>();
 
             // Настраиваем параметры подключения к Redis.
             // abortConnect=false (AbortOnConnectFail) критически важен для Docker:

@@ -7,6 +7,7 @@ using Surveys.Contracts;
 using Surveys.DataDb;
 using Surveys.Models;
 using Surveys.Models.Dtos;
+using Surveys.Services;
 using System.Security.Claims;
 
 namespace Surveys.Controllers
@@ -23,13 +24,19 @@ namespace Surveys.Controllers
         private readonly AppDbContext _db;
         private readonly IConnectionMultiplexer _redis;
         private readonly IPublishEndpoint _publishEndpoint;
+        private readonly AnswerEncryptionService _encryption;
 
         /// <summary>Конструктор: ASP.NET Core внедряет зависимость.</summary>
-        public SurveysController(AppDbContext db, IConnectionMultiplexer redis, IPublishEndpoint publishEndpoint)
+        public SurveysController(
+                AppDbContext db,
+                IConnectionMultiplexer redis,
+                IPublishEndpoint publishEndpoint,
+                AnswerEncryptionService encryption)   // ← добавили
         {
             _db = db;
             _redis = redis;
             _publishEndpoint = publishEndpoint;
+            _encryption = encryption;
         }
 
         /// <summary>
@@ -222,12 +229,15 @@ namespace Surveys.Controllers
                     if (ans.Value.Length > 2000) return BadRequest(new { message = "Текст ответа слишком длинный (макс. 2000)." });
                     valueText = ans.Value;
                 }
+                // Шифруем ответ. В БД попадает только encrypted_payload, а value_int/value_text — NULL.
+                var encryptedPayload = _encryption.Encrypt(valueInt, valueText, survey.PeriodId);
 
                 answerEntities.Add(new Answer
                 {
                     QuestionId = question.Id,
-                    ValueInt = valueInt,
-                    ValueText = valueText
+                    ValueInt = null,          // намеренно: расшифруется при закрытии периода
+                    ValueText = null,         // намеренно
+                    EncryptedPayload = encryptedPayload
                 });
             }
 
@@ -243,7 +253,8 @@ namespace Surveys.Controllers
                 {
                     Id = Guid.NewGuid(),
                     SurveyTemplateId = surveyId,
-                    SubmittedDate = DateOnly.FromDateTime(DateTime.UtcNow)
+                    SubmittedDate = DateOnly.FromDateTime(DateTime.UtcNow),
+                    StudentId = studentId // <--- ДОБАВЬТЕ ЭТУ СТРОКУ
                 };
                 _db.Ballots.Add(ballot);
 
@@ -414,7 +425,12 @@ namespace Surveys.Controllers
                 Details = $"{{\"old\":\"{oldStatus}\",\"new\":\"{newStatus}\"}}", // Сохраняем, что было и что стало
                 IpAddress = ip,
                 CreatedAt = DateTime.UtcNow
-            });
+            });// Если закрываем — расшифровываем все ответы периода.
+               // Это делается в той же транзакции, что и смена статуса.
+            if (newStatus == "closed")
+            {
+                await DecryptAllAnswersForPeriodAsync(period.Id, ct);
+            }
 
             // 8) Сохраняем изменения в БД (одним SaveChanges, чтобы период и аудит обновились вместе).
             await _db.SaveChangesAsync(ct);
@@ -436,6 +452,57 @@ namespace Surveys.Controllers
                 Status = newStatus,
                 UpdatedAt = DateTime.UtcNow
             });
+        }
+
+        /// <summary>
+        /// Расшифровывает все зашифрованные ответы указанного периода.
+        /// Вызывается при смене статуса периода на "closed".
+        /// Заполняет value_int и value_text, а encrypted_payload очищает.
+        /// </summary>
+        private async Task DecryptAllAnswersForPeriodAsync(Guid periodId, CancellationToken ct)
+        {
+            // 1. Находим все survey_templates периода.
+            var surveyIds = await _db.SurveyTemplates
+        .Where(s => s.PeriodId == periodId)
+        .Select(s => s.Id)
+        .ToListAsync(ct);
+            if (surveyIds.Count == 0) return;
+
+            // 2. Все ballots этих анкет.
+            var ballotIds = await _db.Ballots
+        .Where(b => surveyIds.Contains(b.SurveyTemplateId))
+        .Select(b => b.Id)
+        .ToListAsync(ct);
+            if (ballotIds.Count == 0) return;
+
+            // 3. Только те ответы, которые ещё зашифрованы.
+            var encryptedAnswers = await _db.Answers
+        .Where(a => ballotIds.Contains(a.BallotId) && a.EncryptedPayload != null)
+        .ToListAsync(ct);
+
+            Console.WriteLine($"=== Расшифровка {encryptedAnswers.Count} ответов периода {periodId} ===");
+
+            foreach (var answer in encryptedAnswers)
+            {
+                try
+                {
+                    var (vi, vt) = _encryption.Decrypt(answer.EncryptedPayload!, periodId);
+                    answer.ValueInt = vi;
+                    answer.ValueText = vt;
+                    answer.EncryptedPayload = null; // чистим, чтобы не хранить лишнее
+                }
+                catch (Exception ex)
+                {
+                    // Если один ответ не расшифровался — падаем. Транзакция откатит всё.
+                    // Лучше явно узнать о проблеме, чем оставить период «полу-открытым».
+                    Console.WriteLine($"ОШИБКА расшифровки ответа {answer.Id}: {ex.Message}");
+                    throw new InvalidOperationException(
+                        $"Не удалось расшифровать ответ {answer.Id} периода {periodId}. Закрытие периода отменено.", ex);
+                }
+            }
+
+            await _db.SaveChangesAsync(ct);
+            Console.WriteLine("=== Расшифровка завершена ===");
         }
 
         /// <summary>

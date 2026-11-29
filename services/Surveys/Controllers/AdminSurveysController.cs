@@ -218,47 +218,70 @@ namespace Surveys.Controllers
 
         /// <summary>
         /// Получение справочников для формы создания/редактирования анкеты.
-        /// Возвращает дисциплины, преподавателей и только те периоды, 
-        /// которые находятся в статусе draft (черновик).
+        /// Возвращает дисциплины, преподавателей, draft-периоды и список ФИО преподавателей.
         /// </summary>
         [HttpGet("dictionaries")]
         public async Task<IActionResult> GetDictionaries(CancellationToken ct)
         {
             var disciplines = await _db.Disciplines
-                .AsNoTracking()
-                .Select(d => new DictionaryItemDto { Id = d.Id, Name = d.Name })
-                .ToListAsync(ct);
+        .AsNoTracking()
+        .Select(d => new DictionaryItemDto { Id = d.Id, Name = d.Name })
+        .ToListAsync(ct);
 
             var teachers = await _db.Teachers
-                .AsNoTracking()
-                .Include(t => t.User)
-                .Select(t => new DictionaryItemDto { Id = t.Id, Name = t.User.FullName })
-                .ToListAsync(ct);
+        .AsNoTracking()
+        .Include(t => t.User)
+        .Select(t => new DictionaryItemDto { Id = t.Id, Name = t.User.FullName })
+        .ToListAsync(ct);
 
             var draftPeriods = await _db.Periods
-                .AsNoTracking()
-                .Include(p => p.Status)
-                .Where(p => p.Status.Code == "draft")
-                .Select(p => new DictionaryItemDto { Id = p.Id, Name = p.Name })
-                .ToListAsync(ct);
+        .AsNoTracking()
+        .Include(p => p.Status)
+        .Where(p => p.Status.Code == "draft")
+        .Select(p => new DictionaryItemDto { Id = p.Id, Name = p.Name })
+        .ToListAsync(ct);
 
-            // ТЕПЕРЬ ИСПОЛЬЗУЕМ ЧИСТЫЙ EF CORE, БЕЗ SQL!
             var teacherDisciplines = await _db.TeacherDisciplines
-                .AsNoTracking()
-                .GroupBy(td => td.TeacherId)
-                .Select(g => new TeacherDisciplineMapDto
-                {
-                    TeacherId = g.Key,
-                    DisciplineIds = g.Select(x => x.DisciplineId).ToList()
-                })
-                .ToListAsync(ct);
+        .AsNoTracking()
+        .GroupBy(td => td.TeacherId)
+        .Select(g => new TeacherDisciplineMapDto
+        {
+            TeacherId = g.Key,
+            DisciplineIds = g.Select(x => x.DisciplineId).ToList()
+        })
+        .ToListAsync(ct);
+
+            // Для BEST-анкеты нужен список ФИО. Исключаем "преподавателя-заглушку",
+            // у которого есть связь с дисциплиной BEST.
+            var bestDisciplineId = await _db.Disciplines
+        .Where(d => d.Code == "BEST")
+        .Select(d => (Guid?)d.Id)
+        .FirstOrDefaultAsync(ct);
+
+            var dummyTeacherIds = new HashSet<Guid>();
+            if (bestDisciplineId.HasValue)
+            {
+                dummyTeacherIds = (await _db.TeacherDisciplines
+                    .Where(td => td.DisciplineId == bestDisciplineId.Value)
+                    .Select(td => td.TeacherId)
+                    .ToListAsync(ct)).ToHashSet();
+            }
+
+            var teacherNames = await _db.Teachers
+        .AsNoTracking()
+        .Include(t => t.User)
+        .Where(t => !dummyTeacherIds.Contains(t.Id))
+        .OrderBy(t => t.User.FullName)
+        .Select(t => t.User.FullName)
+        .ToListAsync(ct);
 
             return Ok(new AdminDictionariesDto
             {
                 Disciplines = disciplines,
                 Teachers = teachers,
                 DraftPeriods = draftPeriods,
-                TeacherDisciplines = teacherDisciplines
+                TeacherDisciplines = teacherDisciplines,
+                TeacherNames = teacherNames
             });
         }
 

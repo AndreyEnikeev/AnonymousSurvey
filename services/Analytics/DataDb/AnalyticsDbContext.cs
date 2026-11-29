@@ -51,7 +51,11 @@ namespace Analytics.DataDb
             modelBuilder.Entity<Teacher>().ToTable("teachers");
             modelBuilder.Entity<User>().ToTable("users");
             modelBuilder.Entity<Export>().ToTable("exports");
-            modelBuilder.Entity<Ballot>().ToTable("ballots");
+            modelBuilder.Entity<Ballot>(e =>
+            {
+                e.ToTable("ballots");
+                // Опционально: если нужно явно связать с User
+            });
 
             // Связи для SurveyTemplate
             modelBuilder.Entity<SurveyTemplate>(e =>

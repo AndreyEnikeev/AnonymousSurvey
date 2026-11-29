@@ -135,5 +135,9 @@ namespace WebClient.Models.Dtos
         /// Используется в JS для фильтрации выпадающего списка дисциплин.
         /// </summary>
         public List<TeacherDisciplineMapDto> TeacherDisciplines { get; init; } = new();
+        /// <summary>
+        /// Список ФИО преподавателей для выпадающего списка вопросов в BEST-анкете.
+        /// </summary>
+        public List<string> TeacherNames { get; init; } = new();
     }
 }

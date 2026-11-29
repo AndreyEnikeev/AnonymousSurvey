@@ -31,13 +31,15 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "docs", "docs", "{3EC21390-5
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "requests", "requests", "{B8C306E5-4FFA-4839-BF39-5C1754D03EBE}"
 	ProjectSection(SolutionItems) = preProject
-		admin.http = admin.http
-		analytics.http = analytics.http
-		auth.http = auth.http
-		llm.http = llm.http
+		requests\admin.http = requests\admin.http
+		requests\analytics.http = requests\analytics.http
+		requests\auth.http = requests\auth.http
+		requests\http-client.env.json = requests\http-client.env.json
+		requests\http-client.env.json.user = requests\http-client.env.json.user
+		requests\llm.http = requests\llm.http
 		requests\README.md = requests\README.md
-		security-checks.http = security-checks.http
-		surveys.http = surveys.http
+		requests\security-checks.http = requests\security-checks.http
+		requests\surveys.http = requests\surveys.http
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "services", "services", "{BEDC625A-44A5-4FC5-AD44-7BF3F546FD1E}"

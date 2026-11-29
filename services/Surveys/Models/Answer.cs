@@ -26,5 +26,10 @@
         /// Для вопросов с оценкой здесь null.
         /// </summary>
         public string? ValueText { get; set; }
+        /// <summary>
+        /// Зашифрованный ответ (AES-256-GCM). Пока период открыт, здесь лежит шифротекст,
+        /// а ValueInt и ValueText — NULL. При закрытии периода сервис расшифрует и заполнит их.
+        /// </summary>
+        public byte[]? EncryptedPayload { get; set; }
     }
 }
