@@ -54,7 +54,7 @@
 |--------|-------|------------|
 | **WebClient (UI)** | http://localhost:5000 | Главная точка входа для пользователей (BFF) |
 | **API Gateway** | http://localhost:8080 | Для прямых запросов к API (например, Postman) |
-| **MailHog (UI)** | http://localhost:8025 | Веб-интерфейс для чтения писем |
+| **Mailpit (UI)** | http://localhost:8025 | Веб-интерфейс для чтения писем |
 | **RabbitMQ (UI)** | http://localhost:15672 | Логин/пароль из `.env` (по умолчанию `survey`) |
 | **MinIO (Console)** | http://localhost:9001 | Хранилище файлов отчётов (логин/пароль из `.env`) |
 | **PostgreSQL** | localhost:5432 | База данных (для pgAdmin или DBeaver) |
@@ -95,9 +95,11 @@ docker compose logs -f auth
 
 ## 📧 Как проверить отправку писем
 
-В учебных целях реальная почта не используется. Все письма (например, при восстановлении пароля) перехватываются локальным сервером **MailHog**.
+При переходе с MailHog сохраните нужные тестовые письма и остановите старый контейнер командой `docker stop anon-survey-mailhog`. Для запуска новой заглушки выполните `docker compose -f docker-compose.infra.yml up -d --build mailpit`. Порты доступны только на локальном компьютере. Переменные MAILPIT_SMTP_PORT и MAILPIT_HTTP_PORT имеют приоритет над прежними MAILHOG_SMTP_PORT и MAILHOG_HTTP_PORT.
+
+В учебных целях реальная почта не используется. Все письма (например, при восстановлении пароля) перехватываются локальным сервером **Mailpit**.
 1. Зайдите на http://localhost:5000/Account/ForgotPassword и введите логин (например, `student1`).
-2. Откройте http://localhost:8025 (MailHog).
+2. Откройте http://localhost:8025 (Mailpit). Для автоматической проверки писем используйте GET /api/v1/messages.
 3. В списке писем появится сообщение со ссылкой для сброса пароля. Ссылка будет вести на `http://localhost:5000/...`.
 
 ## 📂 Структура проекта
@@ -119,7 +121,7 @@ docker compose logs -f auth
 
 Если вы хотите отлаживать C#-сервисы в Visual Studio, а инфраструктуру держать в Docker:
 
-1. **Запустите инфраструктуру** через отдельный файл (только Postgres, Redis, RabbitMQ, MinIO, MailHog):
+1. **Запустите инфраструктуру** через отдельный файл (только Postgres, Redis, RabbitMQ, MinIO, Mailpit):
    ```powershell
    docker compose -f docker-compose.infra.yml up -d
    ```

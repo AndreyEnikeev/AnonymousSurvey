@@ -27,7 +27,7 @@ AnonymousSurvey/
   - 🔴 **`.env` и `.env.example`:** Содержат все необходимые пароли БД, Redis, RabbitMQ, MinIO, а также `JWT_SIGNING_KEY` и `ARGON2_PEPPER`. 
     Строки подключения (`ConnectionStrings__*`) собираются динамически внутри `docker-compose.yml` с использованием переменных из `.env`.
 
-  - 🔴 **`README.md`:** Полностью переписан. Содержит инструкцию по быстрому запуску (Docker), таблицу портов, тестовые учётки, раздел про MailHog и инструкцию для локальной разработки в Visual Studio.
+  - 🔴 **`README.md`:** Полностью переписан. Содержит инструкцию по быстрому запуску (Docker), таблицу портов, тестовые учётки, раздел про Mailpit и инструкцию для локальной разработки в Visual Studio.
 
   - ⚪ **`.gitattributes`** — `*.cs eol=crlf` не мешает Docker-сборке. `*.sh eol=lf` — правильно.
 
@@ -405,7 +405,7 @@ services/Notifications/
   **User Secrets маппинг в Docker (env):**
   *   `ConnectionStrings:NotificationsDb` → `ConnectionStrings__NotificationsDb`
   *   `RabbitMq:Host`, `Username`, `Password` → `RabbitMq__Host`, `RabbitMq__Username`, `RabbitMq__Password`
-  *   `Smtp:Host` → `Smtp__Host` (`mailhog`)
+  *   `Smtp:Host` → `Smtp__Host` (`mailpit`)
   *   `Smtp:Port` → `Smtp__Port` (`1025`)
   *   `Smtp:FromAddress`, `FromName`, `UseSsl` → `Smtp__FromAddress`, `Smtp__FromName`, `Smtp__UseSsl`
   *   `WebClient:BaseUrl` → `WebClient__BaseUrl` (в Docker будет `http://localhost:5000`)

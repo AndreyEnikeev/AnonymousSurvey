@@ -12,7 +12,7 @@ namespace Notifications.Consumers
     /// Consumer события PeriodStatusChanged.
     /// 
     /// Получает событие из RabbitMQ (MassTransit), определяет получателей
-    /// по новому статусу периода и рассылает email-уведомления через MailHog.
+    /// по новому статусу периода и рассылает email-уведомления через Mailpit.
     /// 
     /// Правила маршрутизации (вариант A):
     /// - open     → письмо студентам (role_id = 1): «анкеты открыты»;

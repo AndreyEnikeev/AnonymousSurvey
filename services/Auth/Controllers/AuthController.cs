@@ -177,7 +177,7 @@ namespace Auth.Controllers
             await LogAuditEvent(user.Id, "password_reset_requested");
 
             // Публикуем событие в RabbitMQ. Сервис Notifications (C-07) получит его
-            // и отправит письмо через MailHog. Возвращаем клиенту тот же нейтральный
+            // и отправит письмо через Mailpit. Возвращаем клиенту тот же нейтральный
             // ответ, что и для несуществующего пользователя — защита от перебора базы.
             await _publishEndpoint.Publish(new PasswordResetRequested(
                 UserId: user.Id,

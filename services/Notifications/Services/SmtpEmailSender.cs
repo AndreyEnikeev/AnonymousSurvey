@@ -7,7 +7,7 @@ namespace Notifications.Services
     /// <summary>
     /// SMTP-отправитель на базе MailKit.
     /// 
-    /// В dev-окружении письма уходят в MailHog (localhost:1025),
+    /// В dev-окружении письма уходят в Mailpit (localhost:1025),
     /// перехватываются и отображаются в его веб-интерфейсе (http://localhost:8025).
     /// В продакшене тот же код будет работать с реальным SMTP-сервером,
     /// если поменять хост/порт/учётные данные в User Secrets.
@@ -42,7 +42,7 @@ namespace Notifications.Services
             message.Body = new TextPart("html") { Text = htmlBody };
 
             using var client = new SmtpClient();
-            // MailHog работает без TLS — используем SecureSocketOptions.None.
+            // Mailpit работает без TLS — используем SecureSocketOptions.None.
             await client.ConnectAsync(
                 host, port,
                 useSsl ? SecureSocketOptions.StartTls : SecureSocketOptions.None,

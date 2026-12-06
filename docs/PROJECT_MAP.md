@@ -22,7 +22,7 @@
 | Дисциплина | Основы разработки безопасных цифровых систем |
 | Работа | ЛР №3 — реализация и развёртывание системы из ЛР №2 |
 | Дедлайн | 11.11.2026 |
-| Стек | .NET 8, PostgreSQL 16, Redis 7, RabbitMQ 3, MinIO, MailHog |
+| Стек | .NET 8, PostgreSQL 16, Redis 7, RabbitMQ 3, MinIO, Mailpit |
 | Архитектура | Микросервисы за YARP Gateway, клиент — Razor Pages (BFF) |
 | Документы | `docs/discrepancies.md`, `docs/FILE_TREE.md`, этот файл |
 
@@ -36,7 +36,7 @@
 | 1. Auth (C-03) | O-01, O-02, refresh, logout, O-12 | ✅ |
 | 2. Gateway (C-02) | YARP, JWT, rate-limiting | ✅ |
 | 3. Surveys (C-04) | O-04, O-05, O-06, O-08, O-09, O-13, D-19, D-20 | ✅ |
-| 4. Notifications (C-07) | 2 консьюмера, MailKit → MailHog | ✅ |
+| 4. Notifications (C-07) | 2 консьюмера, MailKit → Mailpit | ✅ |
 | 5. Analytics (C-05) | O-07, O-10 (Excel + MinIO) | ✅ |
 | 6. WebClient (C-01) | BFF: HttpOnly cookie + Redis | ✅ |
 | 7. LlmOrchestrator (C-06) | Заглушка 503 (D-01) | ✅ |
@@ -66,7 +66,7 @@
 | `redis` | 6379 | Сессии, refresh, кэш, rate-limit, idempotency |
 | `rabbitmq` | 5672 / 15672 | События MassTransit |
 | `minio` | 9000 / 9001 | Отчёты (bucket `reports`) |
-| `mailhog` | 1025 / 8025 | SMTP-заглушка + UI |
+| `mailpit` | 1025 / 8025 | SMTP-заглушка + UI |
 
 ### 3.3. Связи
 
@@ -87,7 +87,7 @@ WebClient обращается **только к Gateway**, никогда — �
 | ID | Решение | Где отражено |
 |----|---------|--------------|
 | D-01 | LLM исключён (сервис-заглушка 503) | `LlmOrchestrator/` |
-| D-02 | MailHog вместо реального SMTP | `docker-compose.yml` |
+| D-02 | Mailpit вместо реального SMTP | `docker-compose.yml` |
 | D-03 | HTTP вместо gRPC внутри Docker | `docker-compose.yml` |
 | D-11 | `full_name` в `users` | `db/schema.sql` |
 | D-13 | `POST /api/auth/refresh` | `Auth/Controllers/AuthController.cs` |

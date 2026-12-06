@@ -1,7 +1,7 @@
 # ==============================================================================
 # Docker Compose для инфраструктуры проекта AnonymousSurvey
 # 
-# Этот файл описывает 5 контейнеров: PostgreSQL, Redis, RabbitMQ, MinIO, MailHog.
+# Этот файл описывает 5 контейнеров: PostgreSQL, Redis, RabbitMQ, MinIO, Mailpit.
 # Запуск: docker compose -f docker-compose.infra.yml up -d
 # Переменные окружения (пароли) берутся из файла .env, который лежит в этой же папке.
 # ==============================================================================
@@ -154,16 +154,18 @@ services:
     restart: "no"
 
   # ============================================================================
-  # 6. MailHog - Заглушка почтового сервера
+  # 6. Mailpit - Заглушка почтового сервера
   # ============================================================================
-  mailhog:
-    image: mailhog/mailhog:latest
-    container_name: anon-survey-mailhog
+  mailpit:
+    build:
+      context: ./infra/mailpit
+      dockerfile: Dockerfile
+    container_name: anon-survey-mailpit
     restart: unless-stopped
     
     ports:
-      - "${MAILHOG_SMTP_PORT:-1025}:1025" # SMTP порт (сюда сервис C# будет "отправлять" письма)
-      - "${MAILHOG_HTTP_PORT:-8025}:8025" # Web UI порт (здесь вы будете читать эти письма)
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-${MAILHOG_SMTP_PORT:-1025}}:1025" # SMTP порт (сюда сервис C# будет "отправлять" письма)
+      - "127.0.0.1:${MAILPIT_HTTP_PORT:-${MAILHOG_HTTP_PORT:-8025}}:8025" # Web UI порт (здесь вы будете читать эти письма)
 
 # ==============================================================================
 # Секция VOLUMES (Именованные тома)

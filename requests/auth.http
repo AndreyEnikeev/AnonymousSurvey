@@ -84,7 +84,7 @@ Content-Type: application/json
 }
 
 ### O-02 (confirm): Подтверждение сброса пароля
-# Токен берите из письма в MailHog (http://localhost:8025)
+# Токен берите из письма в Mailpit (http://localhost:8025)
 POST {{host}}/api/auth/password-reset/confirm
 Content-Type: application/json
 
