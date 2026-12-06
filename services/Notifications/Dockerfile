@@ -25,7 +25,7 @@ RUN dotnet publish "Notifications.csproj" -c Release -o /app/publish --no-restor
 # STAGE 2: Запуск (Runtime)
 # ------------------------------------------------------------------------------
 # Используем облегченный образ runtime (без ASP.NET Core)
-FROM mcr.microsoft.com/dotnet/runtime:8.0 AS runtime
+FROM mcr.microsoft.com/dotnet/runtime:8.0-noble-chiseled-extra@sha256:e55f8c6ac4a9af71b0fc19118f40a70cce7a9182ccb970116e173643c0de502c AS runtime
 WORKDIR /app
 COPY --from=build /app/publish .
 

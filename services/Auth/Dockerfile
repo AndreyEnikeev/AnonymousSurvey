@@ -40,7 +40,7 @@ RUN dotnet publish "Auth.csproj" -c Release -o /app/publish --no-restore
 # STAGE 2: Запуск (Runtime)
 # ------------------------------------------------------------------------------
 # Используем ASP.NET Core Runtime (без SDK). Он легче и не содержит компилятора.
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:8.0-noble-chiseled-extra@sha256:85063596009fe20db4108253acfff4edd36a60c343fec5d2fd6da53d4f1d9f5d AS runtime
 
 WORKDIR /app
 
