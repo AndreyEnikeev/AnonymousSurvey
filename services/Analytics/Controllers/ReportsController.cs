@@ -177,22 +177,30 @@ namespace Analytics.Controllers
         /// </summary>
         [HttpPost("/api/admin/export")]
         [Authorize(Roles = "3")]
-        public async Task<IActionResult> ExportReport([FromBody] ExportRequestDto request, CancellationToken ct)
+        public async Task<IActionResult> ExportReport([FromBody] ExportRequestDto request,
+            [FromHeader(Name = "Idempotency-Key")] string? key, CancellationToken ct)
         {
-            if (!Request.Headers.TryGetValue("Idempotency-Key", out var idempotencyKeyStr)
-                || !Guid.TryParse(idempotencyKeyStr, out var idempotencyKey))
+            if (!Guid.TryParse(key, out var idempotencyKey))
                 return BadRequest(new { message = "Заголовок Idempotency-Key обязателен (UUID)." });
 
+            if (!Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var userId))
+                return Unauthorized();
+
             var existingExport = await _db.Exports.AsNoTracking()
-        .FirstOrDefaultAsync(e => e.IdempotencyKey == idempotencyKey, ct);
+                .FirstOrDefaultAsync(e => e.IdempotencyKey == idempotencyKey, ct);
 
             if (existingExport != null)
             {
-                var url = _minio.GetPreSignedUrl(existingExport.ObjectKey, existingExport.ExpiresAt - DateTime.UtcNow);
+                if (existingExport.CreatedBy != userId || existingExport.PeriodId != request.PeriodId)
+                    return Conflict(new { message = "Ключ уже использован для другой выгрузки." });
+
+                var remaining = existingExport.ExpiresAt - DateTime.UtcNow;
+                if (remaining <= TimeSpan.Zero)
+                    return Conflict(new { message = "Срок ссылки истёк. Создайте выгрузку с новым ключом." });
+
+                var url = _minio.GetPreSignedUrl(existingExport.ObjectKey, remaining);
                 return Ok(new ExportResponseDto { ExportId = existingExport.Id, DownloadUrl = url, ExpiresAt = existingExport.ExpiresAt, Status = "ready" });
             }
-
-            var userId = Guid.Parse(User.FindFirst(ClaimTypes.NameIdentifier)!.Value);
 
             var periodName = await _db.Periods.AsNoTracking()
         .Where(p => p.Id == request.PeriodId).Select(p => p.Name).FirstOrDefaultAsync(ct) ?? "Отчет";
