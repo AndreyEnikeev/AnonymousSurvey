@@ -37,7 +37,7 @@ namespace WebClient
                     options.Cookie.Name = ".AnonSurvey.WebClient.Auth";
                     options.Cookie.HttpOnly = true;                       // JS не прочитает cookie
                     options.Cookie.SameSite = SameSiteMode.Lax;           // защита от CSRF
-                    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest; // dev: http, prod: https
+                    options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
                     options.LoginPath = "/Account/Login";
                     options.AccessDeniedPath = "/Account/Denied";
                     options.ExpireTimeSpan = TimeSpan.FromHours(8);
@@ -111,19 +111,26 @@ namespace WebClient
                 options.Cookie.Name = ".AnonSurvey.WebClient.Antiforgery";
                 options.Cookie.HttpOnly = true;
                 options.Cookie.SameSite = SameSiteMode.Lax;
-                options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
             });
 
             var app = builder.Build();
 
             app.Use(async (context, next) =>
             {
+                var nonce = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+                context.Items["CspNonce"] = nonce;
                 context.Response.OnStarting(() =>
                 {
                     var headers = context.Response.Headers;
                     headers["X-Content-Type-Options"] = "nosniff";
                     headers["X-Frame-Options"] = "SAMEORIGIN";
-                    headers.Append("Content-Security-Policy", "frame-ancestors 'self'");
+                    headers["Content-Security-Policy"] =
+                        "default-src 'none'; base-uri 'none'; object-src 'none'; " +
+                        "frame-ancestors 'self'; form-action 'self'; connect-src 'self'; " +
+                        "img-src 'self' data:; font-src 'self'; " +
+                        $"script-src 'nonce-{nonce}'; " +
+                        $"style-src 'nonce-{nonce}' https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css";
                     return Task.CompletedTask;
                 });
 
@@ -137,8 +144,30 @@ namespace WebClient
             {
                 app.UseExceptionHandler("/Error");
                 app.UseHsts();
-                app.UseHttpsRedirection(); // в dev без https-эндпоинта редирект ломал бы страницы
             }
+
+            // Never forward credentials or render a login form over plain HTTP.
+            app.Use(async (context, next) =>
+            {
+                if (!context.Request.IsHttps && !HttpMethods.IsGet(context.Request.Method)
+                    && !HttpMethods.IsHead(context.Request.Method))
+                {
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    return;
+                }
+                await next();
+            });
+            app.UseHttpsRedirection();
+            app.Use(async (context, next) =>
+            {
+                // Fail closed when no HTTPS endpoint was configured for redirection.
+                if (!context.Request.IsHttps)
+                {
+                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                    return;
+                }
+                await next();
+            });
 
             // Отдаёт все ответы с кодом 4xx/5xx через страницу /Error.
             // ВАЖНО: ставим ДО маршрутизации и статики — так middleware ловит

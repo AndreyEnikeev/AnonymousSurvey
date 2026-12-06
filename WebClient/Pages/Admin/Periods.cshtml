@@ -94,7 +94,7 @@ else
                     <th>Название</th>
                     <th>Даты</th>
                     <th>Статус</th>
-                    <th class="text-end" style="width: 300px;">Действие</th>
+                    <th class="text-end period-actions">Действие</th>
                 </tr>
             </thead>
             <tbody>
@@ -119,7 +119,7 @@ else
                             <form method="post" asp-page-handler="UpdateStatus" class="d-flex justify-content-end">
                                 <input type="hidden" name="periodId" value="@p.PeriodId" />
                                 
-                                <select name="newStatus" class="form-select form-select-sm me-2" style="width: 130px;">
+                                <select name="newStatus" class="form-select form-select-sm me-2 period-status">
                                     @if (p.Status != "open") { <option value="open">Открыть</option> }
                                     @if (p.Status != "closed") { <option value="closed">Закрыть</option> }
                                     @if (p.Status != "archived") { <option value="archived">В архив</option> }

@@ -93,7 +93,7 @@
     </form>
 
     @section Scripts {
-        <script>
+        <script nonce="@(ViewContext.HttpContext.Items["CspNonce"])">
             document.addEventListener('DOMContentLoaded', function() {
                 const container = document.getElementById('questions-container');
                 const btnAdd = document.getElementById('btnAddQuestion');

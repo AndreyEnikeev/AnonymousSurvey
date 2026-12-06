@@ -58,7 +58,7 @@ namespace Notifications.Consumers
             //    потому что адрес WebClient зависит от окружения (dev / docker).
             //    Uri.EscapeDataString — на случай спецсимволов в токене
             //    (сейчас там GUID, но defensive coding).
-            var webClientBaseUrl = _config["WebClient:BaseUrl"] ?? "http://localhost:5000";
+            var webClientBaseUrl = _config["WebClient:BaseUrl"] ?? "https://localhost:5001";
             var resetUrl = $"{webClientBaseUrl.TrimEnd('/')}/Account/ResetPassword?token={Uri.EscapeDataString(evt.ResetToken)}";
 
             // 2. Формируем письмо.
