@@ -57,4 +57,5 @@ EXPOSE 8080
 
 # Команда, которая выполняется при старте контейнера.
 # Точка входа — DLL, которую сгенерировал dotnet publish.
+USER app
 ENTRYPOINT ["dotnet", "Auth.dll"]

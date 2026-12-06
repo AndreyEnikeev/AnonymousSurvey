@@ -32,4 +32,5 @@ COPY --from=build /app/publish .
 # Нет EXPOSE, так как сервис не принимает входящие HTTP-соединения.
 # Он работает как демон и слушает только RabbitMQ.
 
+USER app
 ENTRYPOINT ["dotnet", "Notifications.dll"]
