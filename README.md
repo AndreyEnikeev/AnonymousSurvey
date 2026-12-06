@@ -95,6 +95,8 @@ docker compose logs -f auth
 
 ## 📧 Как проверить отправку писем
 
+Для локальной разработки порты PostgreSQL, Redis, RabbitMQ, MinIO и Mailpit привязаны к 127.0.0.1. Контейнеры обращаются друг к другу по именам сервисов. Файлы infra/*/Dockerfile фиксируют исходные образы и устанавливают обновления системных пакетов при сборке. Для получения новых исправлений пересоберите образы с --no-cache и повторите проверку Trivy. Обновления ОС не заменяют встроенные библиотеки Go. Перед пересозданием контейнеров с существующими данными сделайте резервную копию и проверьте восстановление. Для RabbitMQ сохраните имя узла и проверьте доступность очередей. Не удаляйте рабочие тома.
+
 При переходе с MailHog сохраните нужные тестовые письма и остановите старый контейнер командой `docker stop anon-survey-mailhog`. Для запуска новой заглушки выполните `docker compose -f docker-compose.infra.yml up -d --build mailpit`. Порты доступны только на локальном компьютере. Переменные MAILPIT_SMTP_PORT и MAILPIT_HTTP_PORT имеют приоритет над прежними MAILHOG_SMTP_PORT и MAILHOG_HTTP_PORT.
 
 В учебных целях реальная почта не используется. Все письма (например, при восстановлении пароля) перехватываются локальным сервером **Mailpit**.
@@ -123,7 +125,7 @@ docker compose logs -f auth
 
 1. **Запустите инфраструктуру** через отдельный файл (только Postgres, Redis, RabbitMQ, MinIO, Mailpit):
    ```powershell
-   docker compose -f docker-compose.infra.yml up -d
+   docker compose -f docker-compose.infra.yml up -d --build
    ```
 
 2. **Настройте User Secrets** (правой кнопкой по проекту → Manage User Secrets). Строки подключения берите из `docker-compose.yml`, но замените имена контейнеров на `localhost` (например, `Host=localhost;Port=5432...`). 

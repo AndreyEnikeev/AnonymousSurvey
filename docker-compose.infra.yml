@@ -12,7 +12,9 @@ services:
   # 1. PostgreSQL - Основная реляционная база данных
   # ============================================================================
   postgres:
-    image: postgres:16-alpine # Используем официальный легковесный образ (alpine) 16-й версии
+    build:
+      context: ./infra/postgres
+      dockerfile: Dockerfile
     container_name: anon-survey-postgres # Жестко задаем имя контейнера
     restart: unless-stopped # Если контейнер упадет, Docker попытается его перезапустить (если мы сами его не остановили)
     
@@ -35,7 +37,7 @@ services:
     ports:
       # Пробрасываем порт из контейнера на ваш компьютер.
       # Слева - порт на вашем ПК (из .env), справа - порт внутри контейнера (всегда 5432).
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
       
     volumes:
       # 1. Постоянное хранилище для данных БД (чтобы они не пропадали при перезапуске)
@@ -62,7 +64,9 @@ services:
   # 2. Redis - Хранилище для сессий, токенов и кэша
   # ============================================================================
   redis:
-    image: redis:7-alpine
+    build:
+      context: ./infra/redis
+      dockerfile: Dockerfile
     container_name: anon-survey-redis
     restart: unless-stopped
     
@@ -71,7 +75,7 @@ services:
     # --appendonly yes - включает сохранение данных на диск (чтобы сессии не слетали при перезапуске)
     
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
       
     volumes:
       - redis_data:/data
@@ -87,7 +91,9 @@ services:
   # 3. RabbitMQ - Брокер сообщений (для фоновой отправки писем)
   # ============================================================================
   rabbitmq:
-    image: rabbitmq:3-management-alpine # "management" означает, что внутри есть веб-интерфейс
+    build:
+      context: ./infra/rabbitmq
+      dockerfile: Dockerfile
     container_name: anon-survey-rabbitmq
     restart: unless-stopped
     
@@ -96,8 +102,8 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
       
     ports:
-      - "${RABBITMQ_PORT:-5672}:5672"       # Порт для общения программ (AMQP)
-      - "${RABBITMQ_MGMT_PORT:-15672}:15672" # Порт для веб-интерфейса (Management UI)
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"       # Порт для общения программ (AMQP)
+      - "127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}:15672" # Порт для веб-интерфейса (Management UI)
       
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
@@ -113,7 +119,9 @@ services:
   # ============================================================================
   minio:
     # Используем публичный образ от Bitnami вместо закрытого официального
-    image: bitnamilegacy/minio:2025.4.22  # Фиксируем версию для стабильности
+    build:
+      context: ./infra/minio
+      dockerfile: Dockerfile
     container_name: anon-survey-minio
     restart: unless-stopped
     # Указываем правильный путь к данным внутри контейнера
@@ -122,8 +130,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     ports:
-      - "${MINIO_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       # Монтируем том в правильную директорию
       - minio_data:/bitnami/minio/data
@@ -140,7 +148,9 @@ services:
   # Запускается, создает бакет "reports" и завершается (Exited).
   minio-init:
     # Аналог клиента mc от Bitnami для создания бакета
-    image: bitnamilegacy/minio-client:latest
+    build:
+      context: ./infra/minio-init
+      dockerfile: Dockerfile
     container_name: anon-survey-minio-init
     depends_on:
       minio:
