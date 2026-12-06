@@ -236,16 +236,14 @@ namespace Auth.Controllers
             // Получаем IP-адрес клиента (если не удалось — пишем unknown)
             var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
-            // Экранируем кавычки в строке, чтобы не сломать JSON
-            var safeDetails = details.Replace("\"", "\\\"");
-
             _db.AuditEvents.Add(new AuditEvent
             {
                 UserId = userId,
                 EventType = eventType,
                 EntityType = "user",
                 EntityId = userId?.ToString(),
-                Details = string.IsNullOrEmpty(details) ? null : $"{{\"message\": \"{safeDetails}\"}}",
+                Details = string.IsNullOrEmpty(details) ? null
+                    : System.Text.Json.JsonSerializer.Serialize(new { message = details }),
                 IpAddress = ip,
                 CreatedAt = DateTime.UtcNow
             });

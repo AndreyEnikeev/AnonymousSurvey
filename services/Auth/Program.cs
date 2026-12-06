@@ -88,6 +88,11 @@ namespace Auth
 
             var app = builder.Build();
 
+            // The exception middleware logs the failure. Keep diagnostics out of API responses.
+            app.UseExceptionHandler(errors => errors.Run(context =>
+                Results.Problem(statusCode: StatusCodes.Status500InternalServerError,
+                    title: "The request could not be completed.").ExecuteAsync(context)));
+
             app.Use(async (context, next) =>
             {
                 context.Response.OnStarting(() =>
