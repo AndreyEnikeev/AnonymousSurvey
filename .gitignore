@@ -475,3 +475,6 @@ certs/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# SonarScanner for .NET
+/.sonarqube/
