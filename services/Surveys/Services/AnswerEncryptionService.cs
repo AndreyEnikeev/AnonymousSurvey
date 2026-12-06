@@ -35,6 +35,15 @@ namespace Surveys.Services
                     $"Ключ шифрования должен быть {KeySize} байт (256 бит). Получено: {_masterKey.Length}.");
         }
 
+        // Отдельный ключ для сравнения повторов. По одному содержимому Redis
+        // нельзя перебрать короткие ответы, как при обычном хешировании оценок.
+        public string SubmissionFingerprint(byte[] submission)
+        {
+            var key = HKDF.DeriveKey(HashAlgorithmName.SHA256, _masterKey, KeySize,
+                salt: null, info: Encoding.UTF8.GetBytes("submission-idempotency:v1"));
+            return Convert.ToHexString(HMACSHA256.HashData(key, submission));
+        }
+
         /// <summary>
         /// Выводит ключ для конкретного периода через HKDF.
         /// Разные периоды → разные ключи (компрометация одного не даёт доступ к другому).

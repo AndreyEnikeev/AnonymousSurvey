@@ -9,6 +9,7 @@ using Surveys.Models;
 using Surveys.Models.Dtos;
 using Surveys.Services;
 using System.Security.Claims;
+using System.Text.Json;
 
 namespace Surveys.Controllers
 {
@@ -25,6 +26,8 @@ namespace Surveys.Controllers
         private readonly IConnectionMultiplexer _redis;
         private readonly IPublishEndpoint _publishEndpoint;
         private readonly AnswerEncryptionService _encryption;
+
+        private sealed record CachedSubmission(string Fingerprint, SubmitSurveyResponse Response);
 
         /// <summary>Конструктор: ASP.NET Core внедряет зависимость.</summary>
         public SurveysController(
@@ -170,25 +173,30 @@ namespace Surveys.Controllers
         /// </summary>
         [HttpPost("{surveyId:guid}/submit")]
         [Authorize(Roles = "1")]
-        public async Task<IActionResult> SubmitSurvey(Guid surveyId, [FromBody] SubmitSurveyRequest request, CancellationToken ct)
+        public async Task<IActionResult> SubmitSurvey(Guid surveyId, [FromBody] SubmitSurveyRequest request,
+            [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken ct)
         {
             // 1) Идентификатор студента берем из токена.
             var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
             if (!Guid.TryParse(userIdClaim, out var studentId)) return Unauthorized();
 
             // 2) Проверка Idempotency-Key (защита от повторной отправки при сбоях сети).
-            if (!Request.Headers.TryGetValue("Idempotency-Key", out var idempotencyKey) || string.IsNullOrWhiteSpace(idempotencyKey))
-                return BadRequest(new { message = "Заголовок Idempotency-Key обязателен." });
+            if (string.IsNullOrWhiteSpace(idempotencyKey) || idempotencyKey.Length > 128)
+                return BadRequest(new { message = "Нужен непустой Idempotency-Key длиной до 128 символов." });
 
             var cacheKey = $"idemp:submit:{studentId}:{idempotencyKey}";
+            var fingerprint = _encryption.SubmissionFingerprint(
+                JsonSerializer.SerializeToUtf8Bytes(new { studentId, surveyId, request.Answers }));
             var redisDb = _redis.GetDatabase();
-
-            // Если этот ключ уже обрабатывался (повторный запрос) — возвращаем сохраненный ответ.
             var cachedResult = await redisDb.StringGetAsync(cacheKey);
             if (cachedResult.HasValue)
             {
-                var cachedObj = System.Text.Json.JsonSerializer.Deserialize<SubmitSurveyResponse>(cachedResult!);
-                return Accepted(cachedObj);
+                // У старых квитанций нет отпечатка. Подтвердить совпадение невозможно.
+                var cached = JsonSerializer.Deserialize<CachedSubmission>(cachedResult.ToString());
+                if (cached?.Response == null || cached.Fingerprint != fingerprint)
+                    return Conflict(new { message = "Ключ уже использован для другой отправки или старой квитанции." });
+
+                return Accepted(cached.Response);
             }
 
             // 3) Загружаем анкету и проверяем её статус.
@@ -288,7 +296,8 @@ namespace Surveys.Controllers
                     SubmittedAt = DateTime.UtcNow,
                     Status = "accepted"
                 };
-                await redisDb.StringSetAsync(cacheKey, System.Text.Json.JsonSerializer.Serialize(response), TimeSpan.FromHours(24));
+                await redisDb.StringSetAsync(cacheKey,
+                    JsonSerializer.Serialize(new CachedSubmission(fingerprint, response)), TimeSpan.FromHours(24));
 
                 return Accepted(response);
             }
