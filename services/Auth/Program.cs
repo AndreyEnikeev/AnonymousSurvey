@@ -88,6 +88,18 @@ namespace Auth
 
             var app = builder.Build();
 
+            app.Use(async (context, next) =>
+            {
+                context.Response.OnStarting(() =>
+                {
+                    var headers = context.Response.Headers;
+                    headers["X-Content-Type-Options"] = "nosniff";
+                    return Task.CompletedTask;
+                });
+
+                await next();
+            });
+
             // 6. АВТОМАТИЧЕСКОЕ ОБНОВЛЕНИЕ ПАРОЛЕЙ (Seed)
             // ВАЖНО: убрано #if DEBUG, иначе при сборке в Release (Docker) пароли не захешируются.
             // Метод сам проверяет наличие заглушек и выходит, если их нет.

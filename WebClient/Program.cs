@@ -116,6 +116,20 @@ namespace WebClient
 
             var app = builder.Build();
 
+            app.Use(async (context, next) =>
+            {
+                context.Response.OnStarting(() =>
+                {
+                    var headers = context.Response.Headers;
+                    headers["X-Content-Type-Options"] = "nosniff";
+                    headers["X-Frame-Options"] = "SAMEORIGIN";
+                    headers.Append("Content-Security-Policy", "frame-ancestors 'self'");
+                    return Task.CompletedTask;
+                });
+
+                await next();
+            });
+
             // ================================================================
             // 5. Конвейер обработки запросов
             // ================================================================
