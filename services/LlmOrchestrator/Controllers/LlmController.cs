@@ -12,13 +12,15 @@ namespace LlmOrchestrator.Controllers
     public class LlmController : ControllerBase
     {
         private readonly LlmClient _llmClient;
+        private readonly ILogger<LlmController> _logger;
 
         /// <summary>
         /// Конструктор контроллера.
         /// </summary>
-        public LlmController(LlmClient llmClient)
+        public LlmController(LlmClient llmClient, ILogger<LlmController> logger)
         {
             _llmClient = llmClient;
+            _logger = logger;
         }
 
         /// <summary>
@@ -35,13 +37,13 @@ namespace LlmOrchestrator.Controllers
                 var result = await _llmClient.ClassifyAsync(request.Text, CancellationToken.None);
                 return Ok(result);
             }
-            catch (HttpRequestException ex)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
             {
+                _logger.LogWarning(ex, "LLM provider request failed");
                 // Возвращаем 503 Service Unavailable, так как внешний LLM недоступен.
                 return StatusCode(503, new
                 {
-                    message = "Внешний провайдер LLM недоступен.",
-                    details = ex.Message
+                    message = "Внешний провайдер LLM недоступен."
                 });
             }
         }
