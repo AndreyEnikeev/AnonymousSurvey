@@ -75,7 +75,7 @@ namespace Auth.Controllers
             }
 
             var accessToken = _tokenService.GenerateAccessToken(user.Id, user.RoleId, user.Login, user.FullName);
-            var refreshToken = await _tokenService.GenerateRefreshTokenAsync(user.Id);
+            var refreshToken = await _tokenService.GenerateRefreshTokenAsync(user.Id, user.PasswordSalt);
 
             await LogAuditEvent(user.Id, "login_success");
 
@@ -88,11 +88,10 @@ namespace Auth.Controllers
          /// невозможно применить при истечении access-токена.
          /// 
          /// Механика (refresh token rotation):
-         ///  1) Находим userId по refresh-токену в Redis.
-         ///  2) Проверяем, что пользователь ещё существует в БД.
-         ///  3) Отзываем СТАРЫЙ refresh-токен (одноразовое использование).
-         ///  4) Генерируем новую пару access + refresh.
-         ///  5) Пишем событие в audit_events.
+         ///  1) Атомарно извлекаем и удаляем одноразовую запись из Redis.
+         ///  2) Проверяем существование пользователя и версию пароля.
+         ///  3) Генерируем новую пару access + refresh.
+         ///  4) Пишем событие в audit_events.
          /// 
          /// Коды ответа:
          ///  200 — новая пара выдана;
@@ -108,38 +107,23 @@ namespace Auth.Controllers
                 return Unauthorized(new { message = "Refresh-токен отсутствует." });
             }
 
-            // 2) Ищем владельца токена. Метод TokenService вернёт null,
-            //    если токена нет в Redis или его TTL истёк.
-            var userId = await _tokenService.GetUserIdByRefreshTokenAsync(request.RefreshToken);
-            if (userId is null)
+            var session = await _tokenService.ConsumeRefreshTokenAsync(request.RefreshToken);
+            var user = session.HasValue ? await _db.Users.FindAsync(session.Value.UserId) : null;
+            if (session is null || user is null ||
+                session.Value.Version != TokenService.PasswordVersion(user.PasswordSalt))
             {
-                await LogAuditEvent(null, "refresh_failed", "Недействительный refresh-токен");
+                await LogAuditEvent(user?.Id, "refresh_failed", "Недействительный refresh-токен");
                 return Unauthorized(new { message = "Недействительный refresh-токен." });
             }
 
-            // 3) Пользователь мог быть удалён после входа — тогда обновлять нельзя.
-            var user = await _db.Users.FindAsync(userId.Value);
-            if (user is null)
-            {
-                // Старый токен всё равно отзываем, чтобы не висел в Redis.
-                await _tokenService.RevokeRefreshTokenAsync(request.RefreshToken);
-                await LogAuditEvent(userId, "refresh_failed", "Пользователь не найден в БД");
-                return Unauthorized(new { message = "Пользователь не найден." });
-            }
-
-            // 4) Ротация: отзываем старый refresh-токен ДО выдачи нового.
-            //    Именно этот шаг делает обновление одноразовым —
-            //    повторный запрос с тем же токеном упадёт с 401.
-            await _tokenService.RevokeRefreshTokenAsync(request.RefreshToken);
-
-            // 5) Генерируем новую пару (те же фабрики, что и в Login).
+            // 3) Генерируем новую пару (те же фабрики, что и в Login).
             var newAccessToken = _tokenService.GenerateAccessToken(user.Id, user.RoleId, user.Login, user.FullName);
-            var newRefreshToken = await _tokenService.GenerateRefreshTokenAsync(user.Id);
+            var newRefreshToken = await _tokenService.GenerateRefreshTokenAsync(user.Id, user.PasswordSalt);
 
-            // 6) Фиксируем успех в журнале аудита.
+            // 4) Фиксируем успех в журнале аудита.
             await LogAuditEvent(user.Id, "refresh_success");
 
-            // 7) Формат ответа совпадает с O-01 — клиенту удобно работать единообразно.
+            // 5) Формат ответа совпадает с O-01 — клиенту удобно работать единообразно.
             return Ok(new { accessToken = newAccessToken, refreshToken = newRefreshToken });
         }
 

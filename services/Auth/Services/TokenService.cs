@@ -108,50 +108,28 @@ namespace Auth.Services
         /// Используется для того, чтобы пользователь мог обновить сессию без повторного ввода пароля,
         /// а также чтобы можно было сделать реальный Logout (удалив этот токен).
         /// </summary>
-        /// <param name="userId">Идентификатор пользователя, которому принадлежит токен.</param>
-        /// <returns>Строка с новым Refresh-токеном.</returns>
-        public async Task<string> GenerateRefreshTokenAsync(Guid userId)
+        public async Task<string> GenerateRefreshTokenAsync(Guid userId, string passwordSalt)
         {
-            // Генерируем случайный токен (GUID)
             var refreshToken = Guid.NewGuid().ToString();
-
-            // Сохраняем в Redis: ключ = "refresh:<токен>", значение = userId. 
-            // Время жизни (TTL): 7 дней. Redis сам удалит его по истечении этого срока.
-            await _redisDb.StringSetAsync($"refresh:{refreshToken}", userId.ToString(), TimeSpan.FromDays(7));
-
+            // При сбросе пароля меняется соль. Сам пароль и его хеш в Redis не попадают.
+            var version = PasswordVersion(passwordSalt);
+            await _redisDb.StringSetAsync($"refresh:{refreshToken}", $"{userId}:{version}", TimeSpan.FromDays(7));
             return refreshToken;
         }
 
-        /// <summary>
-        /// Ищет владельца Refresh-токена в Redis.
-        /// Используется в эндпоинте POST /api/auth/refresh (см. discrepancies.md, D-13):
-        /// клиент приходит с refresh-токеном, и по нему нужно понять, какому пользователю
-        /// выдать новую пару токенов.
-        /// 
-        /// Если ключ отсутствует (токен истёк, отозван или никогда не выдавался) —
-        /// возвращает null. Метод не бросает исключений: недействительный токен —
-        /// это штатная ситуация, а не сбой.
-        /// </summary>
-        /// <param name="refreshToken">Строка Refresh-токена из запроса.</param>
-        /// <returns>Идентификатор пользователя или null, если токен недействителен.</returns>
-        public async Task<Guid?> GetUserIdByRefreshTokenAsync(string refreshToken)
+        public static string PasswordVersion(string passwordSalt) =>
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(passwordSalt)));
+
+        // Redis GETDEL исключает повторное использование при двух одновременных запросах.
+        public async Task<(Guid UserId, string Version)?> ConsumeRefreshTokenAsync(string refreshToken)
         {
-            // Пустой токен — сразу отказ, не ходим в Redis.
-            if (string.IsNullOrWhiteSpace(refreshToken))
+            var value = await _redisDb.StringGetDeleteAsync($"refresh:{refreshToken}");
+            var parts = value.ToString().Split(':', 2);
+            // Старые записи без версии требуют повторного входа.
+            if (parts.Length != 2 || !Guid.TryParse(parts[0], out var userId))
                 return null;
 
-            // Читаем значение по ключу refresh:{token}. Redis вернёт RedisValue с HasValue = false,
-            // если ключа нет (истёк TTL, отозван через Revoke или токен поддельный).
-            var value = await _redisDb.StringGetAsync($"refresh:{refreshToken}");
-            if (!value.HasValue)
-                return null;
-
-            // В значении лежит userId строкой. Если по какой-то причине там мусор —
-            // считаем токен недействительным, а не падаем с FormatException.
-            if (!Guid.TryParse(value.ToString(), out var userId))
-                return null;
-
-            return userId;
+            return (userId, parts[1]);
         }
 
         /// <summary>
