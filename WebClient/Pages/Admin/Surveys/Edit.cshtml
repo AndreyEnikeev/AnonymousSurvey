@@ -129,6 +129,11 @@
                 // Переключение режима ввода вопроса (input <-> select)
                 // Если выбрана дисциплина "Лучший" — select с ФИО, иначе input.
                 // =========================================================
+                function fillTeacherOptions(select, currentValue = '') {
+                    select.add(new Option('-- Выберите преподавателя --', ''));
+                    teacherNames.forEach(name => select.add(new Option(name, name, false, name === currentValue)));
+                }
+
                 function applyQuestionMode() {
                     const isBest = disciplineSelect.value.toLowerCase() === bestDisciplineId && bestDisciplineId !== '';
 
@@ -144,14 +149,7 @@
                             const select = document.createElement('select');
                             select.className = 'form-select q-text';
                             select.required = true;
-                            select.innerHTML = '<option value="">-- Выберите преподавателя --</option>';
-                            teacherNames.forEach(name => {
-                                const opt = document.createElement('option');
-                                opt.value = name;
-                                opt.textContent = name;
-                                if (name === currentValue) opt.selected = true;
-                                select.appendChild(opt);
-                            });
+                            fillTeacherOptions(select, currentValue);
                             existing.replaceWith(select);
                         } else if (!isBest && isCurrentlySelect) {
                             // SELECT -> INPUT
@@ -212,11 +210,7 @@
 
                     let textHtml;
                     if (isBest) {
-                        let options = '<option value="">-- Выберите преподавателя --</option>';
-                        teacherNames.forEach(name => {
-                            options += `<option value="${name}">${name}</option>`;
-                        });
-                        textHtml = `<select name="Questions[${index}].Text" class="form-select q-text" required>${options}</select>`;
+                        textHtml = `<select name="Questions[${index}].Text" class="form-select q-text" required></select>`;
                     } else {
                         textHtml = `<input type="text" name="Questions[${index}].Text" class="form-control q-text" placeholder="Текст вопроса" required />`;
                     }
@@ -241,6 +235,7 @@
                             </div>
                         </div>`;
                     container.insertAdjacentHTML('beforeend', html);
+                    if (isBest) fillTeacherOptions(container.lastElementChild.querySelector('select.q-text'));
                     reindex();
                 });
 
