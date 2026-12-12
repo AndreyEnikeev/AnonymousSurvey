@@ -1,4 +1,5 @@
-FROM bitnamilegacy/minio-client:latest@sha256:00dcc4e58ada0df45bb7d9ee435af98295f96c27c3c68292ce78ec700a87b511
-USER 0
-RUN apt-get update && apt-get -y upgrade && apt-get clean && rm -rf /var/lib/apt/lists/*
-USER 1001
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+RUN apk upgrade --no-cache && apk add --no-cache curl
+COPY init.sh /usr/local/bin/init-bucket.sh
+USER 1001:1001
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/init-bucket.sh"]
