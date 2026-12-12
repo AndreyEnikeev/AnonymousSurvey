@@ -21,7 +21,9 @@ RUN dotnet publish "LlmOrchestrator.csproj" -c Release -o /app/publish --no-rest
 # ------------------------------------------------------------------------------
 # STAGE 2: Запуск (Runtime)
 # ------------------------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/aspnet:8.0-noble-chiseled-extra@sha256:85063596009fe20db4108253acfff4edd36a60c343fec5d2fd6da53d4f1d9f5d AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:8.0-alpine@sha256:862a092806bace0c5219879fdbc42da770ac4975a35499ecadc9ede79a21d244 AS runtime
+RUN apk upgrade --no-cache && apk add --no-cache icu-libs icu-data-full tzdata
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false
 WORKDIR /app
 COPY --from=build /app/publish .
 

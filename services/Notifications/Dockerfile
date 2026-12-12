@@ -25,7 +25,9 @@ RUN dotnet publish "Notifications.csproj" -c Release -o /app/publish --no-restor
 # STAGE 2: Запуск (Runtime)
 # ------------------------------------------------------------------------------
 # Используем облегченный образ runtime (без ASP.NET Core)
-FROM mcr.microsoft.com/dotnet/runtime:8.0-noble-chiseled-extra@sha256:e55f8c6ac4a9af71b0fc19118f40a70cce7a9182ccb970116e173643c0de502c AS runtime
+FROM mcr.microsoft.com/dotnet/runtime:8.0-alpine@sha256:a088dd404d4b1c7f7cad246d665eccfd5c05780a99a237a8643063d72dca2b0f AS runtime
+RUN apk upgrade --no-cache && apk add --no-cache icu-libs icu-data-full tzdata
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false
 WORKDIR /app
 COPY --from=build /app/publish .
 
