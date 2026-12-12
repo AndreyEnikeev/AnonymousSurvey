@@ -21,6 +21,9 @@
     /// <summary>
     /// Одна строка агрегированного отчёта.
     /// </summary>
+    public sealed record ReviewSummary(string State, int? Count = null,
+        Dictionary<string,int>? Sentiments = null, Dictionary<string,int>? Topics = null);
+
     public class AggregatedReportItemDto
     {
         public Guid DisciplineId { get; init; }
@@ -40,5 +43,6 @@
 
         /// <summary>Количество текстовых комментариев.</summary>
         public int TextResponsesCount { get; init; }
+        public ReviewSummary? Sentiment { get; init; }
     }
 }

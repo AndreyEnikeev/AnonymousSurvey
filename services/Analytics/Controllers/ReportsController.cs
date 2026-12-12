@@ -6,9 +6,7 @@ using ClosedXML.Excel; // <-- Обязательно для работы с Exce
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using StackExchange.Redis;
 using System.Security.Claims;
-using System.Text.Json;
 
 namespace Analytics.Controllers
 {
@@ -22,8 +20,6 @@ namespace Analytics.Controllers
         /// <summary>Контекст базы данных для выполнения запросов к PostgreSQL.</summary>
         private readonly AnalyticsDbContext _db;
 
-        /// <summary>Подключение к Redis для кэширования тяжелых агрегаций.</summary>
-        private readonly IConnectionMultiplexer _redis;
 
         /// <summary>Сервис для работы с файловым хранилищем MinIO.</summary>
         private readonly MinioService _minio;
@@ -31,10 +27,9 @@ namespace Analytics.Controllers
         /// <summary>
         /// Конструктор контроллера. Зависимости внедряются через DI-контейнер.
         /// </summary>
-        public ReportsController(AnalyticsDbContext db, IConnectionMultiplexer redis, MinioService minio)
+        public ReportsController(AnalyticsDbContext db, MinioService minio)
         {
             _db = db;
-            _redis = redis;
             _minio = minio;
         }
 
@@ -50,6 +45,7 @@ namespace Analytics.Controllers
         /// <param name="offset">Смещение для пагинации (по умолчанию 0).</param>
         /// <param name="ct">Токен отмены операции.</param>
         /// <returns>Объект с массивом агрегированных записей и метаданными пагинации.</returns>
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         [HttpGet("/api/reports/aggregated")]
         [Authorize(Roles = "2,3")]
         public async Task<IActionResult> GetAggregatedReport(
@@ -78,16 +74,6 @@ namespace Analytics.Controllers
                 forcedTeacherId = teacher.Id;
             }
 
-            // 3. Проверяем кэш Redis.
-            var cacheKey = $"reports:agg:{userId}:{disciplineId}:{periodId}:{teacherId}:{limit}:{offset}";
-            var redisDb = _redis.GetDatabase();
-            var cached = await redisDb.StringGetAsync(cacheKey);
-
-            if (cached.HasValue)
-            {
-                return Ok(JsonSerializer.Deserialize<AggregatedReportResponseDto>(cached!));
-            }
-
             // 4. Формируем базовый запрос к БД.
             var query = _db.SurveyTemplates.AsNoTracking()
                 .Include(s => s.Period)
@@ -110,13 +96,15 @@ namespace Analytics.Controllers
 
             // 6. Пагинация.
             var total = await query.CountAsync(ct);
-            var templates = await query.OrderBy(s => s.Discipline.Name).Skip(offset).Take(limit).ToListAsync(ct);
+            var templates = await query.OrderBy(s => s.Discipline.Name).ThenBy(s => s.Id).Skip(offset).Take(limit).ToListAsync(ct);
 
-            // 7. Загружаем ВСЕ ответы для найденных шаблонов (и числовые, и текстовые).
+            // Для O-07 достаточно оценки и признака наличия текста. Сам отзыв не загружаем.
             var templateIds = templates.Select(t => t.Id).ToList();
+            var summaries = await ReviewStatistics.LoadAsync(_db, templateIds.ToArray(), ct);
 
             var allAnswers = await _db.Answers.AsNoTracking()
                 .Where(a => _db.Questions.Where(q => templateIds.Contains(q.SurveyTemplateId)).Select(q => q.Id).Contains(a.QuestionId))
+                .Select(a => new { a.QuestionId, a.ValueInt, HasText = !string.IsNullOrWhiteSpace(a.ValueText) })
                 .ToListAsync(ct);
 
             var questionToTemplate = await _db.Questions.AsNoTracking()
@@ -129,7 +117,7 @@ namespace Analytics.Controllers
                 var tAnswers = allAnswers.Where(a => questionToTemplate[a.QuestionId] == t.Id).ToList();
 
                 var numericAnswers = tAnswers.Where(a => a.ValueInt != null).ToList();
-                var textAnswers = tAnswers.Where(a => !string.IsNullOrWhiteSpace(a.ValueText)).ToList();
+                var textAnswers = tAnswers.Where(a => a.HasText).ToList();
 
                 var avg = numericAnswers.Any() ? numericAnswers.Average(a => a.ValueInt!.Value) : 0;
 
@@ -144,7 +132,7 @@ namespace Analytics.Controllers
                     AverageScore = Math.Round(avg, 2),
                     ResponseCount = numericAnswers.Count,
                     TextResponsesCount = textAnswers.Count, // Считаем текстовые ответы
-                    Sentiment = null // D-01: LLM не реализован
+                    Sentiment = summaries.GetValueOrDefault(t.Id)
                 };
             }).ToList();
 
@@ -155,9 +143,6 @@ namespace Analytics.Controllers
                 Limit = limit,
                 Offset = offset
             };
-
-            // 9. Кэшируем результат на 5 минут.
-            await redisDb.StringSetAsync(cacheKey, JsonSerializer.Serialize(result), TimeSpan.FromMinutes(5));
 
             return Ok(result);
         }
@@ -215,6 +200,19 @@ namespace Analytics.Controllers
                 return NotFound(new { message = "За выбранный период нет анкет." });
 
             var templateIds = templates.Select(t => t.Id).ToList();
+            // Only the administrator's detailed export contains individual classifications.
+            var classifications = await _db.Database.SqlQuery<ExportClassification>($"""
+                SELECT a.id AS answer_id, j.state, st.code AS sentiment,
+                       c.topics::text AS topics, c.confidence
+                FROM answers a
+                JOIN ballots b ON b.id = a.ballot_id
+                JOIN survey_templates t ON t.id = b.survey_template_id
+                JOIN periods p ON p.id = t.period_id AND p.status_id IN (3, 4)
+                LEFT JOIN llm_jobs j ON j.answer_id = a.id
+                LEFT JOIN llm_classifications c ON c.answer_id = a.id
+                LEFT JOIN sentiment_types st ON st.id = c.sentiment_id
+                WHERE t.period_id = {request.PeriodId} AND a.value_text IS NOT NULL
+                """).ToDictionaryAsync(x => x.AnswerId, ct);
 
             // Общие загрузки — понадобятся и для BEST, и для обычных.
             var allQuestions = await _db.Questions.AsNoTracking()
@@ -353,7 +351,7 @@ namespace Analytics.Controllers
 
                     var templateQuestions = regularQuestions.Where(q => q.SurveyTemplateId == template.Id).ToList();
 
-                    var columnMap = new List<(long? QuestionId, bool IsAi)>();
+                    var columnMap = new List<(long QuestionId, bool IsAi)>();
                     int col = 1;
                     foreach (var q in templateQuestions)
                     {
@@ -367,9 +365,9 @@ namespace Analytics.Controllers
                         {
                             worksheet.Cell(1, col).Value = $"Оценка ИИ (для: {q.Text})";
                             worksheet.Cell(1, col).Style.Font.Bold = true;
-                            worksheet.Cell(1, col).Style.Font.FontColor = XLColor.Gray;
+                            worksheet.Cell(1, col).Style.Font.FontColor = XLColor.DarkBlue;
                             worksheet.Cell(1, col).Style.Alignment.WrapText = true;
-                            columnMap.Add((null, true));
+                            columnMap.Add((q.Id, true));
                             col++;
                         }
                     }
@@ -396,12 +394,20 @@ namespace Analytics.Controllers
                             }
                             else
                             {
-                                worksheet.Cell(row, currentCol).Value = "—";
+                                var answer = ballotAnswers.FirstOrDefault(a => a.QuestionId == map.QuestionId);
+                                var cell = worksheet.Cell(row, currentCol);
+                                cell.Value = answer == null || string.IsNullOrWhiteSpace(answer.ValueText)
+                                    ? "—"
+                                    : classifications.GetValueOrDefault(answer.Id)?.Display() ?? "Нет результата";
+                                cell.Style.Alignment.WrapText = true;
                             }
                         }
                         row++;
                     }
                     worksheet.Columns().AdjustToContents();
+                    for (int i = 0; i < columnMap.Count; i++)
+                        if (columnMap[i].IsAi) worksheet.Column(i + 1).Width = 48;
+                    worksheet.RowsUsed().AdjustToContents();
                 }
             }
 
@@ -446,6 +452,42 @@ namespace Analytics.Controllers
                 ExpiresAt = expiresAt,
                 Status = "ready"
             });
+        }
+
+        private sealed record ExportClassification(long AnswerId, string? State, string? Sentiment,
+            string? Topics, decimal? Confidence)
+        {
+            public string Display()
+            {
+                if (Sentiment is null || Confidence is null || Topics is null)
+                    return State switch
+                    {
+                        "pending" or "sent" => "В обработке",
+                        "skipped" => "Анализ пропущен",
+                        "failed" => "Ошибка анализа",
+                        _ => "Нет результата"
+                    };
+
+                var sentiment = Sentiment switch
+                {
+                    "positive" => "Положительная",
+                    "negative" => "Отрицательная",
+                    "neutral" => "Нейтральная",
+                    _ => "Не определена"
+                };
+                var topics = System.Text.Json.JsonSerializer.Deserialize<string[]>(Topics) ?? [];
+                var labels = topics.Select(topic => topic switch
+                {
+                    "explanation" => "объяснение материала",
+                    "practice" => "практика",
+                    "workload" => "нагрузка",
+                    "feedback" => "обратная связь",
+                    "organization" => "организация занятий",
+                    _ => "другая тема"
+                });
+                var list = topics.Length == 0 ? "не определены" : string.Join(", ", labels);
+                return $"Тональность: {sentiment}\nТемы: {list}\nУверенность модели: {Confidence.Value:0.##%}";
+            }
         }
     }
 }

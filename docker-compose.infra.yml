@@ -49,6 +49,7 @@ services:
       - ./db/init.sh:/docker-entrypoint-initdb.d/init.sh:ro # :ro означает "только для чтения"
       - ./db/schema.sql:/db/schema.sql:ro
       - ./db/roles.sql:/db/roles.sql:ro
+      - ./db/lr6.sql:/db/lr6.sql:ro
       - ./db/seed.sql:/db/seed.sql:ro
       
     healthcheck:

@@ -28,7 +28,15 @@ namespace LlmOrchestrator
                        .UseSnakeCaseNamingConvention());
 
             // 3. HTTP-клиент (через фабрику)
-            builder.Services.AddHttpClient<LlmClient>();
+            builder.Services.AddHttpClient<LlmClient>(c =>
+            {
+                c.Timeout = Timeout.InfiniteTimeSpan;
+                c.MaxResponseContentBufferSize = 65536;
+            }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+            {
+                AllowAutoRedirect = false,
+                UseProxy = false
+            });
 
             // 4. Настройка MassTransit + RabbitMQ
             var rabbitHost = builder.Configuration["RabbitMq:Host"] ?? "localhost";
@@ -41,7 +49,7 @@ namespace LlmOrchestrator
 
                 x.UsingRabbitMq((context, cfg) =>
                 {
-                    cfg.Host(rabbitHost, "/", h =>
+                    cfg.Host(rabbitHost, builder.Configuration.GetValue<ushort>("RabbitMq:Port", 5672), builder.Configuration["RabbitMq:VirtualHost"] ?? "/", h =>
                     {
                         h.Username(rabbitUser);
                         h.Password(rabbitPass);
@@ -49,12 +57,10 @@ namespace LlmOrchestrator
                     });
 
                     // Настраиваем очередь для получения задач.
-                    cfg.ReceiveEndpoint("llm-classification-queue", e =>
+                    cfg.ReceiveEndpoint("llm-review-v2", e =>
                     {
+                        e.PrefetchCount = 1;
                         e.ConfigureConsumer<LlmClassificationConsumer>(context);
-
-                        // Ретраи: если LLM недоступна, попробуем еще раз через 5 и 10 секунд.
-                        e.UseMessageRetry(r => r.Intervals(5000, 10000));
                     });
                 });
             });

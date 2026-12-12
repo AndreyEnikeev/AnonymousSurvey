@@ -1,68 +1,62 @@
-﻿using LlmOrchestrator.Contracts;
+using System.Text.Json;
+using LlmOrchestrator.Contracts;
 using LlmOrchestrator.DataDb;
-using LlmOrchestrator.Models;
 using LlmOrchestrator.Services;
 using MassTransit;
+using Microsoft.EntityFrameworkCore;
 
-namespace LlmOrchestrator.Consumers
+namespace LlmOrchestrator.Consumers;
+
+public sealed class LlmClassificationConsumer(LlmDbContext db, LlmClient client,
+    ILogger<LlmClassificationConsumer> log) : IConsumer<LlmClassificationRequested>
 {
-    /// <summary>
-    /// Обработчик событий из RabbitMQ.
-    /// Получает задачу, пытается отправить её в LLM, а при сбое логирует ошибку.
-    /// </summary>
-    public class LlmClassificationConsumer : IConsumer<LlmClassificationRequested>
+    private sealed record Review(string ValueText, int Attempts);
+
+    public async Task Consume(ConsumeContext<LlmClassificationRequested> context)
     {
-        private readonly LlmDbContext _db;
-        private readonly LlmClient _llmClient;
-        private readonly ILogger<LlmClassificationConsumer> _logger;
+        var id = context.Message.AnswerId;
+        var ct = context.CancellationToken;
+        var review = await db.Database.SqlQuery<Review>($"""
+            SELECT value_text, attempts
+            FROM llm_pending_reviews WHERE answer_id={id}
+            """).SingleOrDefaultAsync(ct);
+        if (review is null) return; // stale delivery, completed or not yet eligible
 
-        /// <summary>
-        /// Конструктор консьюмера.
-        /// </summary>
-        public LlmClassificationConsumer(LlmDbContext db, LlmClient llmClient, ILogger<LlmClassificationConsumer> logger)
+        try
         {
-            _db = db;
-            _llmClient = llmClient;
-            _logger = logger;
+            var result = await client.ClassifyAsync(review.ValueText, ct);
+            var topics = JsonSerializer.Serialize(result.Topics);
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            int claimed = await db.Database.ExecuteSqlAsync($"""
+                UPDATE llm_jobs SET state='done',attempts=attempts+1,reason=NULL,updated_at=now()
+                WHERE answer_id={id} AND state='sent' AND attempts={review.Attempts}
+                  AND EXISTS (SELECT 1 FROM llm_pending_reviews WHERE answer_id={id})
+                """, ct);
+            if (claimed == 0) return;
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO llm_classifications(answer_id,sentiment_id,topics,confidence)
+                VALUES ({id},(SELECT id FROM sentiment_types WHERE code={result.Sentiment}),
+                        CAST({topics} AS jsonb),{result.Confidence})
+                ON CONFLICT (answer_id) DO NOTHING
+                """, ct);
+            await tx.CommitAsync(ct);
         }
-
-        /// <summary>
-        /// Обрабатывает входящее сообщение.
-        /// </summary>
-        public async Task Consume(ConsumeContext<LlmClassificationRequested> context)
+        catch (ClassificationException ex)
         {
-            var msg = context.Message;
-            _logger.LogInformation("Получена задача на классификацию для AnswerId={AnswerId}", msg.AnswerId);
-
-            try
-            {
-                // Пытаемся обратиться к внешнему LLM (который сейчас недоступен).
-                var result = await _llmClient.ClassifyAsync(msg.CommentText, context.CancellationToken);
-
-                // Если бы LLM работал, мы бы сохранили результат в _db.LlmClassifications.
-                // (Этот код опущен, так как LLM не подключен).
-            }
-            catch (HttpRequestException ex)
-            {
-                _logger.LogError("Не удалось классифицировать ответ {AnswerId}. Сервис LLM недоступен.", msg.AnswerId);
-
-                // Записываем факт сбоя в журнал аудита.
-                _db.AuditEvents.Add(new AuditEvent
-                {
-                    UserId = null,
-                    EventType = "llm_classification_failed",
-                    EntityType = "answer",
-                    EntityId = msg.AnswerId.ToString(),
-                    Details = $"{{\"error\":\"{ex.Message}\"}}",
-                    IpAddress = "127.0.0.1", // Заглушка для фонового процесса
-                    CreatedAt = DateTime.UtcNow
-                });
-
-                await _db.SaveChangesAsync(context.CancellationToken);
-
-                // Пробрасываем ошибку, чтобы MassTransit применил политику ретраев (повторных попыток).
-                throw;
-            }
+            var retry = ex.Transient && review.Attempts < 2;
+            var state = retry ? "pending" : ex.Status is 400 or 422 ? "skipped" : "failed";
+            var delay = review.Attempts == 0 ? 5 : 10;
+            await db.Database.ExecuteSqlAsync($"""
+                UPDATE llm_jobs SET state={state},attempts=attempts+1,reason={ex.Code},
+                    next_attempt=now()+make_interval(secs=>{delay}),updated_at=now()
+                WHERE answer_id={id} AND state='sent' AND attempts={review.Attempts}
+                """, ct);
+            log.LogWarning("Classification {State} ({Code})", state, ex.Code);
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO audit_events(event_type,entity_type,entity_id,details,ip_address,created_at)
+                VALUES ('llm_classification_failed','answer',{id.ToString()},
+                        CAST({JsonSerializer.Serialize(new { code = ex.Code, state })} AS jsonb),'background',now())
+                """, ct);
         }
     }
 }

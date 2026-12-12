@@ -1,11 +1,10 @@
-@host = http://localhost:5138
+@host = http://127.0.0.1:5138
 
-### O-11: Классификация текста (ожидается 503)
-# Для работы этого запроса нужно запустить LlmOrchestrator локально (в VS)
-# В Docker он доступен только внутри сети.
+### O-11. Local diagnostic only. Supply llmKey privately or run Classify-Local.ps1.
 POST {{host}}/api/internal/llm/classify
+X-Internal-Key: {{llmKey}}
 Content-Type: application/json
 
 {
-  "text": "Отличный преподаватель, всё понятно"
+  "text": "РџСЂРµРїРѕРґР°РІР°С‚РµР»СЊ РїРѕРЅСЏС‚РЅРѕ РѕР±СЉСЏСЃРЅСЏРµС‚ РјР°С‚РµСЂРёР°Р», Р° РїСЂР°РєС‚РёС‡РµСЃРєРёРµ Р·Р°РЅСЏС‚РёСЏ РїРѕРјРѕРіР°СЋС‚ Р·Р°РєСЂРµРїРёС‚СЊ РїРѕР»СѓС‡РµРЅРЅС‹Рµ Р·РЅР°РЅРёСЏ."
 }

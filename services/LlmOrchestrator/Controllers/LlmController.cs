@@ -1,51 +1,27 @@
-﻿using LlmOrchestrator.Models.Dtos;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using LlmOrchestrator.Models.Dtos;
 using LlmOrchestrator.Services;
 using Microsoft.AspNetCore.Mvc;
 
-namespace LlmOrchestrator.Controllers
+namespace LlmOrchestrator.Controllers;
+
+[ApiController]
+public sealed class LlmController(LlmClient client, IConfiguration config) : ControllerBase
 {
-    /// <summary>
-    /// Контроллер для ручного вызова эндпоинта O-11 (классификация).
-    /// Используется для демонстрации корректной обработки недоступности внешнего сервиса.
-    /// </summary>
-    [ApiController]
-    public class LlmController : ControllerBase
+    // Diagnostic endpoint only. Disabled without an explicit local access key.
+    [HttpPost("/api/internal/llm/classify")]
+    [RequestSizeLimit(32768)]
+    public async Task<IActionResult> Classify([FromBody] LlmRequestDto request, CancellationToken ct)
     {
-        private readonly LlmClient _llmClient;
-        private readonly ILogger<LlmController> _logger;
-
-        /// <summary>
-        /// Конструктор контроллера.
-        /// </summary>
-        public LlmController(LlmClient llmClient, ILogger<LlmController> logger)
-        {
-            _llmClient = llmClient;
-            _logger = logger;
-        }
-
-        /// <summary>
-        /// O-11: POST /api/internal/llm/classify
-        /// Внутренний эндпоинт для отправки текста на классификацию.
-        /// </summary>
-        /// <param name="request">Текст комментария.</param>
-        /// <returns>Результат классификации или ошибка 503.</returns>
-        [HttpPost("/api/internal/llm/classify")]
-        public async Task<IActionResult> Classify([FromBody] LlmRequestDto request)
-        {
-            try
-            {
-                var result = await _llmClient.ClassifyAsync(request.Text, CancellationToken.None);
-                return Ok(result);
-            }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-            {
-                _logger.LogWarning(ex, "LLM provider request failed");
-                // Возвращаем 503 Service Unavailable, так как внешний LLM недоступен.
-                return StatusCode(503, new
-                {
-                    message = "Внешний провайдер LLM недоступен."
-                });
-            }
-        }
+        var ip = HttpContext.Connection.RemoteIpAddress;
+        var key = config["LlmInternal:Key"];
+        if (ip is null || !IPAddress.IsLoopback(ip) || string.IsNullOrWhiteSpace(key) ||
+            !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(key),
+                Encoding.UTF8.GetBytes(Request.Headers["X-Internal-Key"].ToString())))
+            return StatusCode(403);
+        try { return Ok(await client.ClassifyAsync(request.Text, ct)); }
+        catch (ClassificationException e) { return StatusCode(e.Status, new { code = e.Code }); }
     }
 }

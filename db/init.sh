@@ -34,6 +34,7 @@ psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /db/schema.sql
 echo "[init.sh] Применяем roles.sql (GRANT)..."
 # Раздаем права созданным ролям (GRANT). Это нужно делать ПОСЛЕ того, как таблицы созданы.
 psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /db/roles.sql
+psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /db/lr6.sql
 
 echo "[init.sh] Применяем seed.sql..."
 # Заполняем базу тестовыми данными (пользователи, дисциплины)

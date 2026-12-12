@@ -1,9 +1,7 @@
-﻿using MassTransit;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using StackExchange.Redis;
-using Surveys.Contracts;
 using Surveys.DataDb;
 using Surveys.Models;
 using Surveys.Models.Dtos;
@@ -24,7 +22,6 @@ namespace Surveys.Controllers
         /// <summary>Контекст БД для чтения анкет и связанных сущностей.</summary>
         private readonly AppDbContext _db;
         private readonly IConnectionMultiplexer _redis;
-        private readonly IPublishEndpoint _publishEndpoint;
         private readonly AnswerEncryptionService _encryption;
 
         private sealed record CachedSubmission(string Fingerprint, SubmitSurveyResponse Response);
@@ -33,12 +30,10 @@ namespace Surveys.Controllers
         public SurveysController(
                 AppDbContext db,
                 IConnectionMultiplexer redis,
-                IPublishEndpoint publishEndpoint,
                 AnswerEncryptionService encryption)   // ← добавили
         {
             _db = db;
             _redis = redis;
-            _publishEndpoint = publishEndpoint;
             _encryption = encryption;
         }
 
@@ -250,62 +245,46 @@ namespace Surveys.Controllers
             }
 
             // 6) Сохранение в транзакции (чтобы не было рассинхрона).
-            using var transaction = await _db.Database.BeginTransactionAsync(ct);
-            try
+            await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+            // Serialize the last submission against period closure, then recheck its status.
+            await _db.Database.ExecuteSqlAsync($"SELECT id FROM periods WHERE id={survey.PeriodId} FOR SHARE", ct);
+            if (!await _db.Periods.AnyAsync(p => p.Id == survey.PeriodId && p.Status.Code == "open", ct))
+                return Conflict(new { message = "Период уже закрыт." });
+
+            // 6.1 Факт голосования (знает КТО, но не знает ЧТО).
+            _db.VoterCheckins.Add(new VoterCheckin { StudentId = studentId, SurveyTemplateId = surveyId, HasVoted = true });
+
+            // Бюллетень связан со студентом. Не передавать эту связь модели.
+            var ballot = new Ballot
             {
-                // 6.1 Факт голосования (знает КТО, но не знает ЧТО).
-                _db.VoterCheckins.Add(new VoterCheckin { StudentId = studentId, SurveyTemplateId = surveyId, HasVoted = true });
+                Id = Guid.NewGuid(),
+                SurveyTemplateId = surveyId,
+                SubmittedDate = DateOnly.FromDateTime(DateTime.UtcNow),
+                StudentId = studentId
+            };
+            _db.Ballots.Add(ballot);
 
-                // 6.2 Обезличенный бюллетень (знает ЧТО, но не знает КТО).
-                var ballot = new Ballot
-                {
-                    Id = Guid.NewGuid(),
-                    SurveyTemplateId = surveyId,
-                    SubmittedDate = DateOnly.FromDateTime(DateTime.UtcNow),
-                    StudentId = studentId // <--- ДОБАВЬТЕ ЭТУ СТРОКУ
-                };
-                _db.Ballots.Add(ballot);
-
-                // 6.3 Сами ответы.
-                foreach (var a in answerEntities)
-                {
-                    a.BallotId = ballot.Id;
-                    _db.Answers.Add(a);
-                }
-
-                await _db.SaveChangesAsync(ct);
-                await transaction.CommitAsync(ct);
-
-                // 7) Постановка задачи на классификацию ИИ (L-15).
-                // Берем только текстовые ответы, которые реально были заполнены.
-                var textAnswers = answerEntities.Where(a => !string.IsNullOrWhiteSpace(a.ValueText)).ToList();
-
-                foreach (var textAnswer in textAnswers)
-                {
-                    // Публикуем событие в RabbitMQ.
-                    await _publishEndpoint.Publish(new LlmClassificationRequested(
-                        textAnswer.Id,
-                        textAnswer.ValueText!
-                    ), ct);
-                }
-
-                // 8) Кэшируем результат идемпотентности.
-                var response = new SubmitSurveyResponse
-                {
-                    SubmissionId = ballot.Id,
-                    SubmittedAt = DateTime.UtcNow,
-                    Status = "accepted"
-                };
-                await redisDb.StringSetAsync(cacheKey,
-                    JsonSerializer.Serialize(new CachedSubmission(fingerprint, response)), TimeSpan.FromHours(24));
-
-                return Accepted(response);
-            }
-            catch (Exception)
+            // 6.3 Сами ответы.
+            foreach (var a in answerEntities)
             {
-                await transaction.RollbackAsync(ct);
-                throw;
+                a.BallotId = ballot.Id;
+                _db.Answers.Add(a);
             }
+
+            await _db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+
+            // 7) Кэшируем результат идемпотентности.
+            var response = new SubmitSurveyResponse
+            {
+                SubmissionId = ballot.Id,
+                SubmittedAt = DateTime.UtcNow,
+                Status = "accepted"
+            };
+            await redisDb.StringSetAsync(cacheKey,
+                JsonSerializer.Serialize(new CachedSubmission(fingerprint, response)), TimeSpan.FromHours(24));
+
+            return Accepted(response);
         }
         /// <summary>
         /// O-06: GET /api/my-surveys — история отправленных анкет текущего студента.
@@ -396,7 +375,8 @@ namespace Surveys.Controllers
             var adminIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
             if (!Guid.TryParse(adminIdClaim, out var adminId)) return Unauthorized();
 
-            // 2) Загружаем период и его текущий статус из БД.
+            await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+            await _db.Database.ExecuteSqlAsync($"SELECT id FROM periods WHERE id={periodId} FOR UPDATE", ct);
             var period = await _db.Periods
                 .Include(p => p.Status)
                 .FirstOrDefaultAsync(p => p.Id == periodId, ct);
@@ -434,33 +414,66 @@ namespace Surveys.Controllers
                 Details = $"{{\"old\":\"{oldStatus}\",\"new\":\"{newStatus}\"}}", // Сохраняем, что было и что стало
                 IpAddress = ip,
                 CreatedAt = DateTime.UtcNow
-            });// Если закрываем — расшифровываем все ответы периода.
-               // Это делается в той же транзакции, что и смена статуса.
+            });
+
             if (newStatus == "closed")
-            {
                 await DecryptAllAnswersForPeriodAsync(period.Id, ct);
-            }
 
-            // 8) Сохраняем изменения в БД (одним SaveChanges, чтобы период и аудит обновились вместе).
             await _db.SaveChangesAsync(ct);
+            if (newStatus == "closed")
+                await EnqueueReviews(periodId, ct);
+            await _db.Database.ExecuteSqlAsync($"""
+                INSERT INTO period_events(period_id,period_name,old_status,new_status)
+                VALUES ({periodId},{period.Name},{oldStatus},{newStatus})
+                """, ct);
+            await transaction.CommitAsync(ct);
 
-            // 9) Публикуем событие в RabbitMQ.
-            // Сервис уведомлений (на Этапе 4) получит это сообщение и разошлёт письма.
-            await _publishEndpoint.Publish(new PeriodStatusChanged(
-                    period.Id,
-                    period.Name,
-                    oldStatus,
-                    newStatus,
-                    DateTime.UtcNow
-                ), ct);
-
-            // 10) Возвращаем ответ клиенту.
             return Ok(new UpdatePeriodStatusResponse
             {
                 PeriodId = period.Id,
                 Status = newStatus,
                 UpdatedAt = DateTime.UtcNow
             });
+        }
+
+        private Task<int> EnqueueReviews(Guid periodId, CancellationToken ct) =>
+            _db.Database.ExecuteSqlAsync($"""
+                INSERT INTO llm_jobs(answer_id)
+                SELECT a.id FROM answers a
+                JOIN ballots b ON b.id=a.ballot_id
+                JOIN survey_templates t ON t.id=b.survey_template_id
+                JOIN questions q ON q.id=a.question_id AND q.survey_template_id=t.id
+                WHERE t.period_id={periodId} AND q.type_id=2
+                  AND a.encrypted_payload IS NULL AND btrim(a.value_text)<>''
+                ON CONFLICT (answer_id) DO NOTHING
+                """, ct);
+
+        // Explicit recovery for one period only. Never replay successful or screened reviews.
+        [Authorize(Roles = "3")]
+        [HttpPost("/api/admin/periods/{periodId:guid}/classification/retry")]
+        public async Task<IActionResult> RetryClassification(Guid periodId, [FromQuery] bool includeMissing, CancellationToken ct)
+        {
+            await using var tx = await _db.Database.BeginTransactionAsync(ct);
+            await _db.Database.ExecuteSqlAsync($"SELECT id FROM periods WHERE id={periodId} FOR UPDATE", ct);
+            if (!await _db.Periods.AnyAsync(p => p.Id == periodId &&
+                    (p.Status.Code == "closed" || p.Status.Code == "archived"), ct))
+                return Conflict(new { message = "Нужен закрытый или архивный период." });
+            int added = includeMissing ? await EnqueueReviews(periodId, ct) : 0;
+            int retried = await _db.Database.ExecuteSqlAsync($"""
+                UPDATE llm_jobs j SET state='pending',attempts=0,reason=NULL,next_attempt=now(),updated_at=now()
+                FROM answers a JOIN ballots b ON b.id=a.ballot_id
+                JOIN survey_templates t ON t.id=b.survey_template_id
+                WHERE j.answer_id=a.id AND t.period_id={periodId} AND j.state='failed'
+                """, ct);
+            _db.AuditEvents.Add(new AuditEvent {
+                UserId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!),
+                EventType = "classification_retry", EntityType = "period", EntityId = periodId.ToString(),
+                Details = JsonSerializer.Serialize(new { added, retried, includeMissing }),
+                IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown", CreatedAt = DateTime.UtcNow
+            });
+            await _db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return Ok(new { added, retried });
         }
 
         /// <summary>
@@ -489,7 +502,7 @@ namespace Surveys.Controllers
         .Where(a => ballotIds.Contains(a.BallotId) && a.EncryptedPayload != null)
         .ToListAsync(ct);
 
-            Console.WriteLine($"=== Расшифровка {encryptedAnswers.Count} ответов периода {periodId} ===");
+
 
             foreach (var answer in encryptedAnswers)
             {
@@ -504,14 +517,13 @@ namespace Surveys.Controllers
                 {
                     // Если один ответ не расшифровался — падаем. Транзакция откатит всё.
                     // Лучше явно узнать о проблеме, чем оставить период «полу-открытым».
-                    Console.WriteLine($"ОШИБКА расшифровки ответа {answer.Id}: {ex.Message}");
+
                     throw new InvalidOperationException(
                         $"Не удалось расшифровать ответ {answer.Id} периода {periodId}. Закрытие периода отменено.", ex);
                 }
             }
 
-            await _db.SaveChangesAsync(ct);
-            Console.WriteLine("=== Расшифровка завершена ===");
+
         }
 
         /// <summary>

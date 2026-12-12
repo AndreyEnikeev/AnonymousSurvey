@@ -86,7 +86,7 @@ namespace Surveys
                 x.UsingRabbitMq((context, cfg) =>
                 {
                     // Указываем, куда подключаться
-                    cfg.Host(rabbitHost, rabbitVHost, h =>
+                    cfg.Host(rabbitHost, builder.Configuration.GetValue<ushort>("RabbitMq:Port", 5672), rabbitVHost, h =>
                     {
                         h.Username(rabbitUser);
                         h.Password(rabbitPass);
@@ -96,6 +96,7 @@ namespace Surveys
                 });
             });
 
+            builder.Services.AddHostedService<ReviewOutbox>();
             var app = builder.Build();
 
             // 6. HTTP-конвейер (порядок middleware критичен)

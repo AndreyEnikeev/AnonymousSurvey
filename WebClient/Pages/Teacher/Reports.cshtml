@@ -6,9 +6,7 @@
    преподавателем по JWT, поэтому клиент не передаёт никаких
    фильтров и не может запросить чужой отчёт.
 
-   Используется кэш Redis на стороне Analytics (TTL 5 минут).
-   При первом запросе отчёт может формироваться дольше, при
-   повторных — мгновенно, пока кэш не истечёт.
+   Сводка обновляется при повторном открытии страницы.
    ============================================================ *@
 
 @page
@@ -83,6 +81,47 @@ else
                            деанонимизировать студента, если текст уникален. *@
                         <td>@item.ResponseCount</td>
                         <td>@item.TextResponsesCount</td>
+                    </tr>
+                    <tr class="table-light">
+                        <td colspan="5">
+                            <strong>Анализ комментариев</strong>
+                            @switch (item.Sentiment?.State)
+                            {
+                                case "processing": <span>Идёт обработка. Обновите страницу позднее.</span> break;
+                                case "not_started": <span>Анализ ещё не проводился.</span> break;
+                                case "unavailable": <span>Нет проверенных результатов. Анализ недоступен или комментарии пропущены.</span> break;
+                                case "hidden": <span>Сводка скрыта для защиты малой группы.</span> break;
+                                case "ready":
+                                case "partial":
+                                    var summary = item.Sentiment;
+                                    var names = new Dictionary<string,string> {
+                                        ["positive"]="Положительные", ["negative"]="Отрицательные", ["neutral"]="Нейтральные",
+                                        ["explanation"]="Объяснение материала", ["practice"]="Практика", ["workload"]="Нагрузка",
+                                        ["feedback"]="Обратная связь", ["organization"]="Организация"
+                                    };
+                                    <span class="ms-2">Обработано @summary.Count из @item.TextResponsesCount</span>
+                                    @if (summary.State == "partial") { <span>Часть комментариев пропущена или недоступна.</span> }
+                                    <div class="row mt-2">
+                                        @foreach (var section in new[] { ("Тональность", summary.Sentiments), ("Темы", summary.Topics) })
+                                        {
+                                            <div class="col-md-6">
+                                                <strong>@(section.Item1)</strong>
+                                                @if (section.Item2?.Count > 0)
+                                                {
+                                                    @foreach (var entry in section.Item2.OrderByDescending(x => x.Value))
+                                                    {
+                                                        <div>@names.GetValueOrDefault(entry.Key, "Другое") <span class="badge bg-secondary">@entry.Value</span></div>
+                                                    }
+                                                }
+                                                else { <div>Нет данных для безопасного показа.</div> }
+                                            </div>
+                                        }
+                                    </div>
+                                    <small>Оценка модели может ошибаться и не влияет на рейтинг. Один отзыв может содержать несколько тем. Малые группы скрыты.</small>
+                                    break;
+                                default: <span>Нет текстовых отзывов.</span> break;
+                            }
+                        </td>
                     </tr>
                 }
             </tbody>

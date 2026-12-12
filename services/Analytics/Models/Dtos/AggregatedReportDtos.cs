@@ -1,10 +1,8 @@
 ﻿namespace Analytics.Models.Dtos
 {
-    /// <summary>
-    /// Элемент агрегированного обезличенного отчета (DTO).
-    /// Представляет собой снимок данных за определенный период по конкретной дисциплине и преподавателю.
-    /// Использует init-сеттеры, так как данные не должны меняться после создания.
-    /// </summary>
+    public sealed record ReviewSummary(string State, int? Count = null,
+        Dictionary<string,int>? Sentiments = null, Dictionary<string,int>? Topics = null);
+
     public class AggregatedReportItemDto
     {
         /// <summary>
@@ -35,12 +33,7 @@
 
         /// <summary>Количество текстовых комментариев (добавлено).</summary>
         public int TextResponsesCount { get; init; }
-
-        /// <summary>
-        /// Результаты классификации комментариев (тональность).
-        /// Всегда null в текущей реализации, так как LLM исключен из задания (D-01).
-        /// </summary>
-        public object? Sentiment { get; init; }
+        public ReviewSummary? Sentiment { get; init; }
 
         /// <summary>
         /// Название дисциплины
