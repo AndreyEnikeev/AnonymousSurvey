@@ -85,17 +85,18 @@ services:
       dockerfile: Dockerfile
     container_name: anon-survey-minio
     restart: unless-stopped
-    command: server /bitnami/minio/data --console-address ":9001"
+    command: ["/data"]
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      RUSTFS_ACCESS_KEY: ${MINIO_ROOT_USER}
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
     ports:
       - "127.0.0.1:${MINIO_PORT:-9000}:9000"
       - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
-      - minio_data:/bitnami/minio/data
+      - rustfs_data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/health"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -208,6 +209,7 @@ services:
       - ConnectionStrings__AnalyticsDb=Host=postgres;Port=5432;Database=survey_db;Username=analytics_service;Password=${ANALYTICS_DB_PASSWORD}
       - ConnectionStrings__Redis=redis:6379,password=${REDIS_PASSWORD},abortConnect=false
       - MinIO__Endpoint=http://minio:9000
+      - MinIO__PublicEndpoint=http://localhost:${MINIO_PORT:-9000}
       - MinIO__AccessKey=${MINIO_ROOT_USER}
       - MinIO__SecretKey=${MINIO_ROOT_PASSWORD}
       - MinIO__BucketName=${MINIO_BUCKET_REPORTS}
@@ -298,4 +300,4 @@ volumes:
   postgres_data:
   redis_data:
   rabbitmq_data:
-  minio_data:
+  rustfs_data:

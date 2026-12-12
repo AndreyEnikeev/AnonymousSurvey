@@ -1,7 +1,7 @@
 # ==============================================================================
 # Docker Compose для инфраструктуры проекта AnonymousSurvey
 # 
-# Этот файл описывает 5 контейнеров: PostgreSQL, Redis, RabbitMQ, MinIO, Mailpit.
+# Этот файл описывает 5 контейнеров: PostgreSQL, Redis, RabbitMQ, RustFS, Mailpit.
 # Запуск: docker compose -f docker-compose.infra.yml up -d
 # Переменные окружения (пароли) берутся из файла .env, который лежит в этой же папке.
 # ==============================================================================
@@ -115,35 +115,35 @@ services:
       retries: 10
 
   # ============================================================================
-  # 4. MinIO - S3-совместимое хранилище файлов (для отчетов)
+  # 4. RustFS - S3-совместимое хранилище файлов (для отчетов)
   # ============================================================================
   minio:
-    # Используем публичный образ от Bitnami вместо закрытого официального
     build:
       context: ./infra/minio
       dockerfile: Dockerfile
     container_name: anon-survey-minio
     restart: unless-stopped
     # Указываем правильный путь к данным внутри контейнера
-    command: server /bitnami/minio/data --console-address ":9001"
+    command: ["/data"]
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      RUSTFS_ACCESS_KEY: ${MINIO_ROOT_USER}
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
     ports:
       - "127.0.0.1:${MINIO_PORT:-9000}:9000"
       - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       # Монтируем том в правильную директорию
-      - minio_data:/bitnami/minio/data
+      - rustfs_data:/data
     healthcheck:
-      # Используем curl для проверки HTTP-эндпоинта MinIO
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      # Используем curl для проверки HTTP-эндпоинта RustFS
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/health"]
       interval: 10s
       timeout: 5s
       retries: 5
 
   # ============================================================================
-  # 5. MinIO Init (Одноразовый контейнер)
+  # 5. Инициализация S3 (Одноразовый контейнер)
   # ============================================================================
   # Запускается, создает бакет "reports" и завершается (Exited).
   minio-init:
@@ -184,4 +184,4 @@ volumes:
   postgres_data:
   redis_data:
   rabbitmq_data:
-  minio_data:
+  rustfs_data:

@@ -57,7 +57,7 @@
 | **API Gateway** | http://localhost:8080 | Для прямых запросов к API (например, Postman) |
 | **Mailpit (UI)** | http://localhost:8025 | Веб-интерфейс для чтения писем |
 | **RabbitMQ (UI)** | http://localhost:15672 | Логин/пароль из `.env` (по умолчанию `survey`) |
-| **MinIO (Console)** | http://localhost:9001 | Хранилище файлов отчётов (логин/пароль из `.env`) |
+| **RustFS (Console)** | http://localhost:9001 | Хранилище файлов отчётов (логин/пароль из `.env`) |
 | **PostgreSQL** | localhost:5432 | База данных (для pgAdmin или DBeaver) |
 | **Redis** | localhost:6379 | Кэш и сессии |
 
@@ -96,7 +96,9 @@ docker compose logs -f auth
 
 ## 📧 Как проверить отправку писем
 
-Для локальной разработки порты PostgreSQL, Redis, RabbitMQ, MinIO и Mailpit привязаны к 127.0.0.1. Контейнеры обращаются друг к другу по именам сервисов. Файлы infra/*/Dockerfile фиксируют исходные образы и устанавливают обновления системных пакетов при сборке. Для получения новых исправлений пересоберите образы с --no-cache и повторите проверку Trivy. Обновления ОС не заменяют встроенные библиотеки Go. Перед пересозданием контейнеров с существующими данными сделайте резервную копию и проверьте восстановление. Для RabbitMQ сохраните имя узла и проверьте доступность очередей. Не удаляйте рабочие тома.
+RustFS хранит новые экспорты в томе `rustfs_data`. При переходе со старого стенда объекты из `minio_data` переносятся отдельно через S3. Имя сервиса `minio` и настройки `MINIO_*` в Compose сохранены для совместимости.
+
+Для локальной разработки порты PostgreSQL, Redis, RabbitMQ, RustFS и Mailpit привязаны к 127.0.0.1. Контейнеры обращаются друг к другу по именам сервисов. Файлы infra/*/Dockerfile фиксируют исходные образы и устанавливают обновления системных пакетов при сборке. Для получения новых исправлений пересоберите образы с --no-cache и повторите проверку Trivy. Обновления ОС не заменяют встроенные библиотеки Go. Перед пересозданием контейнеров с существующими данными сделайте резервную копию и проверьте восстановление. Для RabbitMQ сохраните имя узла и проверьте доступность очередей. Не удаляйте рабочие тома.
 
 При переходе с MailHog сохраните нужные тестовые письма и остановите старый контейнер командой `docker stop anon-survey-mailhog`. Для запуска новой заглушки выполните `docker compose -f docker-compose.infra.yml up -d --build mailpit`. Порты доступны только на локальном компьютере. Переменные MAILPIT_SMTP_PORT и MAILPIT_HTTP_PORT имеют приоритет над прежними MAILHOG_SMTP_PORT и MAILHOG_HTTP_PORT.
 
@@ -111,7 +113,7 @@ docker compose logs -f auth
   - `Gateway/` — API Gateway (YARP, JWT, Rate Limiting).
   - `Auth/` — Аутентификация (Argon2id, JWT, аудит).
   - `Surveys/` — Управление анкетами и приём ответов.
-  - `Analytics/` — Агрегация данных и экспорт в Excel (MinIO).
+  - `Analytics/` — Агрегация данных и экспорт в Excel (RustFS).
   - `Notifications/` — Фоновый worker для отправки писем (MassTransit).
   - `LlmOrchestrator/` — Заглушка для интеграции с LLM (отдаёт 503).
 - `WebClient/` — Клиентское приложение (Razor Pages, BFF-паттерн).
@@ -124,7 +126,7 @@ docker compose logs -f auth
 
 Если вы хотите отлаживать C#-сервисы в Visual Studio, а инфраструктуру держать в Docker:
 
-1. **Запустите инфраструктуру** через отдельный файл (только Postgres, Redis, RabbitMQ, MinIO, Mailpit):
+1. **Запустите инфраструктуру** через отдельный файл (только Postgres, Redis, RabbitMQ, RustFS, Mailpit):
    ```powershell
    docker compose -f docker-compose.infra.yml up -d --build
    ```
@@ -133,7 +135,7 @@ docker compose logs -f auth
    *   `services/Auth`: `Jwt:SigningKey`, `Argon2:Pepper`, строки подключения (`AuthDb`, `Redis`, `RabbitMq`).
    *   `services/Gateway`: `Jwt:SigningKey`, `Redis`.
    *   `services/Surveys`: `Jwt:SigningKey`, `SurveysDb`, `Redis`, `RabbitMq` (Host, Username, Password).
-   *   `services/Analytics`: `Jwt:SigningKey`, `Jwt:Issuer`, `Jwt:Audience`, `AnalyticsDb`, `Redis`, `MinIO` (Endpoint, AccessKey, SecretKey, BucketName).
+   *   `services/Analytics`: `Jwt:SigningKey`, `Jwt:Issuer`, `Jwt:Audience`, `AnalyticsDb`, `Redis`, `MinIO` (Endpoint, PublicEndpoint, AccessKey, SecretKey, BucketName).
    *   `services/Notifications`: `NotificationsDb`, `RabbitMq` (Host, Username, Password), `Smtp` (Host, Port, FromAddress, FromName, UseSsl).
    *   `services/LlmOrchestrator`: `LlmDb`, `RabbitMq` (Host, Username, Password), `LlmProvider:ApiUrl`.
    *   `WebClient`: `Redis:ConnectionString`.

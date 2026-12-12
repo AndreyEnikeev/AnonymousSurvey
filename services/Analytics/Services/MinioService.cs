@@ -7,9 +7,11 @@ namespace Analytics.Services
     /// Сервис для работы с объектным хранилищем MinIO.
     /// Использует AWS SDK, так как MinIO совместим с протоколом S3.
     /// </summary>
-    public class MinioService
+    public class MinioService : IDisposable
     {
         private readonly IAmazonS3 _s3Client;
+        private readonly IAmazonS3 _signingClient;
+        private readonly Protocol _downloadProtocol;
         private readonly string _bucketName;
 
         /// <summary>
@@ -25,16 +27,17 @@ namespace Analytics.Services
             var secretKey = config["MinIO:SecretKey"] ?? "minioadmin";
             _bucketName = config["MinIO:BucketName"] ?? "reports";
 
-            var s3Config = new AmazonS3Config
-            {
-                ServiceURL = endpoint,
-                ForcePathStyle = true, // Обязательно для MinIO
-                
-                // Жестко указываем SDK использовать HTTP, если так написано в конфиге.
-                UseHttp = true
-            };
+            var publicEndpoint = config["MinIO:PublicEndpoint"] ?? endpoint;
+            _downloadProtocol = new Uri(publicEndpoint).Scheme == Uri.UriSchemeHttps ? Protocol.HTTPS : Protocol.HTTP;
+            _s3Client = CreateClient(endpoint);
+            _signingClient = publicEndpoint == endpoint ? _s3Client : CreateClient(publicEndpoint);
 
-            _s3Client = new AmazonS3Client(accessKey, secretKey, s3Config);
+            AmazonS3Client CreateClient(string url) => new(accessKey, secretKey, new AmazonS3Config
+            {
+                ServiceURL = url,
+                ForcePathStyle = true,
+                UseHttp = new Uri(url).Scheme == Uri.UriSchemeHttp
+            });
         }
 
         /// <summary>
@@ -68,13 +71,21 @@ namespace Analytics.Services
         /// <returns>Временная ссылка для скачивания.</returns>
         public string GetPreSignedUrl(string objectKey, TimeSpan expiry)
         {
-            return _s3Client.GetPreSignedURL(new GetPreSignedUrlRequest
+            return _signingClient.GetPreSignedURL(new GetPreSignedUrlRequest
             {
                 BucketName = _bucketName,
                 Key = objectKey,
                 Expires = DateTime.UtcNow.Add(expiry),
+                Protocol = _downloadProtocol,
                 Verb = HttpVerb.GET
             });
+        }
+
+        public void Dispose()
+        {
+            if (!ReferenceEquals(_signingClient, _s3Client))
+                _signingClient.Dispose();
+            _s3Client.Dispose();
         }
     }
 }
