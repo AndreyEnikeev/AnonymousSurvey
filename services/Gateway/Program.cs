@@ -17,6 +17,7 @@ namespace Gateway
         public static void Main(string[] args)
         {
             var builder = WebApplication.CreateBuilder(args);
+            GatewayTransport.Configure(builder);
 
             // ==========================================================
             // 1. JWT: валидируем токены, которые выпустил Auth (C-03)
@@ -76,13 +77,6 @@ namespace Gateway
             // ==========================================================
             // 4. HTTP-конвейер (порядок критичен)
             // ==========================================================
-            // В Docker контейнер общается по HTTP (внутри изолированной сети),
-            // поэтому UseHttpsRedirection применяем ТОЛЬКО в локальной разработке.
-            if (app.Environment.IsDevelopment())
-            {
-                app.UseHttpsRedirection();
-            }
-
             // 1) Аутентификация — «кто ты». Невалидный/просроченный токен ? 401.
             app.UseAuthentication();
 

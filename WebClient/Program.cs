@@ -83,6 +83,7 @@ namespace WebClient
                     new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
                 client.Timeout = TimeSpan.FromSeconds(30);
             })
+            .ConfigurePrimaryHttpMessageHandler(GatewayTransport.Create)
             .AddHttpMessageHandler<RefreshTokenHandler>();
 
             // «Сырой» клиент: БЕЗ handler'а. Используется только самим handler'ом
@@ -94,7 +95,8 @@ namespace WebClient
                 client.DefaultRequestHeaders.Accept.Add(
                     new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
                 client.Timeout = TimeSpan.FromSeconds(30);
-            });
+            })
+            .ConfigurePrimaryHttpMessageHandler(GatewayTransport.Create);
 
             // ================================================================
             // 3.1. Сервисы WebClient

@@ -1,0 +1,12 @@
+**
+!services/Gateway/
+!services/Gateway/**
+!services/SecureChannel/
+!services/SecureChannel/**
+**/bin
+**/obj
+**/*.user
+**/*.key
+**/*.pfx
+**/.env*
+**/*.log

@@ -153,14 +153,22 @@ services:
 
   gateway:
     build:
-      context: ./services/Gateway
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: services/Gateway/Dockerfile
     container_name: anon-survey-gateway
+    volumes:
+      - type: bind
+        source: ./certs/gateway.key
+        target: /run/secrets/gateway.key
+        read_only: true
+        bind:
+          create_host_path: false
     restart: unless-stopped
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - Jwt__SigningKey=${JWT_SIGNING_KEY}
       - ConnectionStrings__Redis=redis:6379,password=${REDIS_PASSWORD},abortConnect=false
+      - SecureChannel__KeyPath=/run/secrets/gateway.key
       # Переопределение адресов YARP (localhost -> имена контейнеров)
       - ReverseProxy__Clusters__auth-cluster__Destinations__auth-1__Address=http://auth:8080/
       - ReverseProxy__Clusters__surveys-cluster__Destinations__surveys-1__Address=http://surveys:8080/
@@ -271,8 +279,8 @@ services:
 
   webclient:
     build:
-      context: ./WebClient
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: WebClient/Dockerfile
     container_name: anon-survey-webclient
     restart: unless-stopped
     environment:
